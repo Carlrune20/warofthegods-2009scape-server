@@ -41,4 +41,4 @@ Known limits of the prototype:
    (from `Server/`). No database is needed with the default `worldprops/default.conf`.
 2. In the client fork, `./gradlew run` (Gradle 7.4 needs JDK 17 or older). Its `client/config.json` points at
    `127.0.0.1`.
-3. Log in with any name/password, finish or skip tutorial island, then type `::genmap`.
+3. Log in with any name/password (new accounts skip tutorial island and start in Lumbridge), then type `::genmap`.

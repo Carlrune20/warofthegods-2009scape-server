@@ -12,6 +12,10 @@ import core.game.world.GameWorld
 class TutorialLoginCheck : LoginListener {
     override fun login(player: Player) {
         if(!getAttribute(player, "tutorial:complete", false)) {
+            if (rts.RtsAccounts.SKIP_TUTORIAL) {
+                rts.RtsAccounts.skipTutorial(player) // RTS fork: no tutorial island
+                return
+            }
             //Disable need to do tutorial for anyone who has already started their account (gained levels or using it as a mule)
             if(getAttribute(player, "tutorial:stage", 0) == 0 && (player.skills.totalLevel > 33 || player.bank.itemCount() > 0 || player.inventory.itemCount() > 0)){
                 setAttribute(player, "/save:tutorial:complete", true)
