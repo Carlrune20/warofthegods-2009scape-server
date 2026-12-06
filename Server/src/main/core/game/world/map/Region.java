@@ -309,6 +309,11 @@ public class Region {
 			int regionId = dynamic ? ((DynamicRegion) r).getRegionId() : r.getId();
 			int regionX = regionId >> 8 & 0xFF;
 			int regionY = regionId & 0xFF;
+			rts.map.GeneratedRegion generated = rts.map.GeneratedMaps.get(regionId);
+			if (generated != null) {
+				loadGenerated(r, generated, build);
+				return;
+			}
 			int mapscapeId = Cache.getIndexes()[5].getArchiveId("m" + regionX + "_"+ regionY);
 
 			if (mapscapeId < 0 && !dynamic) {
@@ -359,6 +364,30 @@ public class Region {
 		} catch (Throwable e) {
 			e.printStackTrace();
 		}
+	}
+
+	/**
+	 * Loads a region from RTS-generated map files instead of the cache.
+	 * The same bytes are streamed to the client, so clipping always matches what is rendered.
+	 */
+	private static void loadGenerated(Region r, rts.map.GeneratedRegion generated, boolean build) {
+		byte[][][] mapscapeData = new byte[PLANES][SIZE][SIZE];
+		for (int x = 0; x < CHUNKS_SIZE; x++) {
+			for (int y = 0; y < CHUNKS_SIZE; y++) {
+				for (int z = 0; z < PLANES; z++) {
+					r.chunks[x][y][z].getFlags().setLandscape(new boolean[RegionChunk.SIZE][RegionChunk.SIZE]);
+				}
+			}
+		}
+		MapscapeParser.parse(r, mapscapeData, ByteBuffer.wrap(generated.getTerrain()));
+		r.hasFlags = true;
+		r.setLoaded(true);
+		try {
+			LandscapeParser.parse(r, r.chunks, mapscapeData, ByteBuffer.wrap(generated.getLocs()), build);
+		} catch (Throwable t) {
+			new Throwable("Failed parsing generated region " + r.getId() + "!", t).printStackTrace();
+		}
+		MapscapeParser.clipMapscape(r, r.chunks, mapscapeData);
 	}
 
 	/**

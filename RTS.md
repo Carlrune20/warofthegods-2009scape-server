@@ -1,0 +1,44 @@
+# War of the Gods (RTS) fork of 2009scape
+
+This repository is a fork of [2009scape](https://gitlab.com/2009scape/2009scape) (AGPL-3.0, see `LICENSE`).
+RTS code lives in its own package, `Server/src/main/rts/`, so upstream merges stay easy.
+The matching client is the `warofthegods-2009scape-client` fork of rt4-client.
+
+## Cache
+
+The Jagex cache (`Server/data/cache`) is not stored in this repository's Git history: it is a Git LFS
+object served from the upstream GitLab project (`.lfsconfig` points there). After cloning run
+`git lfs pull`, or copy `Server/data/cache` from an upstream 2009scape checkout.
+
+## Generated maps (prototype)
+
+`::genmap [seed]` generates a random 64x64 island region, streams it to your client and teleports you onto it.
+
+How it works:
+
+- `rts.map.RegionGenerator` builds terrain (heights, underlays/overlays from existing cache floors, blocked water)
+  and scenery (trees, rocks, flowers) and `rts.map.MapFileEncoder` encodes them in the 530 map file format
+  (the same `m`/`l` files the cache holds).
+- `rts.map.GeneratedMaps` registers the region at a free region id in an empty part of the world.
+  `core.game.world.map.Region.load` uses those bytes instead of the cache, so server clipping comes from the
+  same files the client renders.
+- The files are sent to the client with server packet **250** (var-short, chunked, unencrypted). The client
+  (`rts.GeneratedMaps` in the client fork) keeps them and `LoginManager.rebuildMap` uses them instead of a JS5
+  fetch for that region. We did not reuse JS5 for this, because the client checks every JS5 group against the
+  CRC table it downloaded at startup, so changed bytes under an existing group would be rejected.
+
+Packet 250 layout: `u8 action` (0 = data, 1 = clear all). Data: `u16 regionId, u8 file (0 terrain, 1 locs),
+i32 totalLength, i32 offset, u16 chunkLength, bytes[chunkLength]`.
+
+Known limits of the prototype:
+
+- Region ids are never reused within a server run (old clipping would linger), and there are ~250 free slots.
+- One region at a time; the neighbouring regions are empty, so the island is ringed by water.
+
+## Running locally
+
+1. `cd Server && ./mvnw -DskipTests package`, then `java -jar target/server-1.0.0-jar-with-dependencies.jar`
+   (from `Server/`). No database is needed with the default `worldprops/default.conf`.
+2. In the client fork, `./gradlew run` (Gradle 7.4 needs JDK 17 or older). Its `client/config.json` points at
+   `127.0.0.1`.
+3. Log in with any name/password, finish or skip tutorial island, then type `::genmap`.
