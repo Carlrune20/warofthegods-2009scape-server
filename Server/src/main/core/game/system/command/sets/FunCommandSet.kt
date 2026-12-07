@@ -140,7 +140,7 @@ class FunCommandSet : CommandSet(Privilege.ADMIN) {
         /**
          * Open bank
          */
-        define("bank", Privilege.ADMIN, "::bank [page | name]", "RTS fork: fills your bank with unlimited items (see rts.cheats.TestCheats).") { player, args ->
+        define("bank", Privilege.ADMIN, "::bank [name]", "RTS fork: fills your bank with every item, sorted into tabs (see rts.cheats.TestCheats).") { player, args ->
             rts.cheats.TestCheats.bankCommand(player, args)
         }
 

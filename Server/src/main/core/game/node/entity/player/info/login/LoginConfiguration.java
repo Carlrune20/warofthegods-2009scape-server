@@ -179,7 +179,7 @@ public final class LoginConfiguration {
 
         // 1050 is checked client-side for making piety/chivalry disallowed sfx, likely due to the minigame requirement.
         // Set it here unconditionally until the minigame is implemented.
-        if (hasRequirement(player, Quests.KINGS_RANSOM, false)) {
+        if (rts.RtsAccounts.NO_QUEST_REQUIREMENTS || hasRequirement(player, Quests.KINGS_RANSOM, false)) {
             setVarbit(player, 3909, 8, false);
         }
         if(ServerConstants.RULES_AND_INFO_ENABLED)

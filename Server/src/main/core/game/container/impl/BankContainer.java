@@ -502,10 +502,46 @@ public final class BankContainer extends Container {
 			this.player = player;
 		}
 
+		/*
+		 * RTS fork: the bank holds thousands of slots, more than one container packet can carry
+		 * (packet bodies are capped at 65535 bytes). A full packet costs up to 7 bytes an item and a
+		 * slot packet up to 9, so big updates are split: one full packet for the first FULL_CHUNK
+		 * slots (which also clears the client's copy), then slot packets for the rest.
+		 */
+		private static final int FULL_CHUNK = 9000;
+		private static final int SLOT_CHUNK = 7000;
+
+		private void sendAll(Item[] items) {
+			int length = items.length;
+			while (length > 0 && items[length - 1] == null) {
+				length--;
+			}
+			int first = Math.min(length, FULL_CHUNK);
+			PacketRepository.send(ContainerPacket.class, new ContainerContext(player, 762, 64000, 95, java.util.Arrays.copyOf(items, first), first, false));
+			if (length > first) {
+				int[] rest = new int[length - first];
+				for (int i = 0; i < rest.length; i++) {
+					rest[i] = first + i;
+				}
+				sendSlots(items, rest);
+			}
+		}
+
+		private void sendSlots(Item[] items, int[] slots) {
+			if (slots.length <= SLOT_CHUNK) {
+				PacketRepository.send(ContainerPacket.class, new ContainerContext(player, 762, 64000, 95, items, false, slots));
+				return;
+			}
+			for (int from = 0; from < slots.length; from += SLOT_CHUNK) {
+				int[] chunk = java.util.Arrays.copyOfRange(slots, from, Math.min(slots.length, from + SLOT_CHUNK));
+				PacketRepository.send(ContainerPacket.class, new ContainerContext(player, 762, 64000, 95, items, false, chunk));
+			}
+		}
+
 		@Override
 		public void update(Container c, ContainerEvent event) {
 			if (c instanceof BankContainer) {
-				PacketRepository.send(ContainerPacket.class, new ContainerContext(player, 762, 64000, 95, event.getItems(), false, event.getSlots()));
+				sendSlots(event.getItems(), event.getSlots());
 				player.getBank().setTabConfigurations();
 				player.getBank().sendBankSpace();
 			} else {
@@ -516,7 +552,7 @@ public final class BankContainer extends Container {
 		@Override
 		public void refresh(Container c) {
 			if (c instanceof BankContainer) {
-				PacketRepository.send(ContainerPacket.class, new ContainerContext(player, 762, 64000, 95, c.toArray(), c.capacity(), false));
+				sendAll(c.toArray());
 				player.getBank().setTabConfigurations();
 				player.getBank().sendBankSpace();
 			} else {

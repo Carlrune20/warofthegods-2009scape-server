@@ -228,7 +228,8 @@ public enum PrayerType {
 		}
 
 		if (defenceReq == 65 || defenceReq == 70) {
-			if (!hasRequirement(player, Quests.KINGS_RANSOM)) {
+			// RTS fork: Chivalry and Piety no longer need King's Ransom (see rts.RtsAccounts).
+			if (!rts.RtsAccounts.NO_QUEST_REQUIREMENTS && !hasRequirement(player, Quests.KINGS_RANSOM)) {
 				return false;
 			} else {
 				if (getVarbit(player, 3909) != 8) {
