@@ -627,6 +627,23 @@ enum class Decoders530(val opcode: Int) {
     /******************************************
      * ASSORTED
      ******************************************/
+    /** RTS fork: the tile the RTS camera looks at. x and y are absolute tiles, flags bit 0 = RTS view on. */
+    RTS_CAMERA(250) {
+        override fun decode(player: Player, buffer: IoBuffer): Packet {
+            val x = buffer.short and 0xFFFF
+            val y = buffer.short and 0xFFFF
+            val flags = buffer.get() and 0xFF
+            return Packet.RtsCamera(player, x, y, flags and 1 != 0)
+        }
+    },
+    /** RTS fork: an order from the RTS view, decoded by rts.game.RtsNet. */
+    RTS_ORDER(251) {
+        override fun decode(player: Player, buffer: IoBuffer): Packet {
+            val data = ByteArray(buffer.toByteBuffer().remaining())
+            buffer.toByteBuffer().get(data)
+            return Packet.RtsOrder(player, data)
+        }
+    },
     GE_SET_OFFER_ITEM(111) {
         override fun decode(player: Player, buffer: IoBuffer): Packet {
             val itemId = buffer.short

@@ -67,7 +67,14 @@ object ForestMapGenerator {
     private const val EDGE_FOREST = 7 // dense tree line inside the blocked edge
     private const val SPAWN_CLEARING = 9
 
-    fun generate(seed: Long, baseRegionX: Int, baseRegionY: Int, regionsX: Int, regionsY: Int): GeneratedMap {
+    /** Monsters keep this far from the edge of a team base clearing. */
+    private const val BASE_MONSTER_MARGIN = 24
+
+    /**
+     * @param bases RTS team bases (map-local x, y, radius): kept clear of trees and scenery, levelled, and
+     *   free of monsters within [BASE_MONSTER_MARGIN] tiles of their edge.
+     */
+    fun generate(seed: Long, baseRegionX: Int, baseRegionY: Int, regionsX: Int, regionsY: Int, bases: List<IntArray> = emptyList()): GeneratedMap {
         val w = regionsX * 64
         val h = regionsY * 64
         val rnd = Random(seed)
@@ -107,6 +114,11 @@ object ForestMapGenerator {
         for ((i, c) in clearings.withIndex()) {
             HillTerrain.flatten(height, c[0], c[1], c[2] + 1, if (i == 0) 14 else 10)
         }
+        // Level team bases too, so buildings stand straight, easing back into the hills around them.
+        for (b in bases) HillTerrain.flatten(height, b[0], b[1], b[2], 10)
+
+        val campClearings = clearings.size // goblin camps only go in these
+        clearings += bases
 
         for (x in 0 until w) for (y in 0 until h) {
             // Hilltops are a touch drier, valleys a touch lusher.
@@ -360,8 +372,8 @@ object ForestMapGenerator {
                 }
             }
         }
-        // Goblin camps in the clearings (not the spawn clearing).
-        for (i in 1 until clearings.size) {
+        // Goblin camps in the clearings (not the spawn clearing or team bases).
+        for (i in 1 until campClearings) {
             val c = clearings[i]
             repeat(rnd.nextInt(3, 6)) { spawnNear(GOBLINS[rnd.nextInt(GOBLINS.size)], c[0], c[1], c[2], 6) }
         }
@@ -381,8 +393,9 @@ object ForestMapGenerator {
                 spawnNear(MUGGER, p[0], p[1], 3, 8)
             }
         }
-        // Never right on top of the player.
+        // Never right on top of the player, nor near a team base.
         npcs.removeAll { abs(it.x - cx) <= SPAWN_CLEARING && abs(it.y - cy) <= SPAWN_CLEARING }
+        npcs.removeAll { n -> bases.any { b -> (n.x - b[0]) * (n.x - b[0]) + (n.y - b[1]) * (n.y - b[1]) <= (b[2] + BASE_MONSTER_MARGIN) * (b[2] + BASE_MONSTER_MARGIN) } }
 
         // Slice into regions and encode.
         val regions = ArrayList<GeneratedRegion>()

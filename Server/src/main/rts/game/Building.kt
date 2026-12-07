@@ -1,0 +1,246 @@
+package rts.game
+
+import core.game.node.entity.Entity
+import core.game.node.entity.combat.ImpactHandler.HitsplatType
+import core.game.node.entity.impl.Projectile
+import core.game.node.scenery.Scenery
+import core.game.node.scenery.SceneryBuilder
+import core.game.world.map.Location
+import core.game.world.map.RegionManager
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+
+/**
+ * A team's building: a group of scenery objects copied from a real RuneScape building, with health,
+ * construction progress and a training queue.
+ *
+ * Its footprint ([width] x [height] tiles from [origin], the south-west corner) is blocked for
+ * walking from the moment it is placed, so units never get walled in. While it is built, its
+ * objects appear in order (walls, then what stands inside, then upper floors, then the roof); below
+ * [ROOFLESS_BELOW] health a finished building loses its roof.
+ */
+class Building(
+    val game: RtsGame,
+    val team: Team,
+    val kind: BuildingKind,
+    val origin: Location,
+    private val template: BuildingTemplates.Template,
+) {
+    val id = nextId++
+    val width: Int get() = template.width
+    val height: Int get() = template.height
+
+    var health: Int = max(1, kind.health / 10)
+        private set
+    val maxHealth: Int get() = kind.health
+
+    /** Work done, in worker-ticks, up to [BuildingKind.buildTicks]. */
+    var progress = 0
+        private set
+    val complete: Boolean get() = progress >= kind.buildTicks
+    var alive = true
+        private set
+
+    val queue = ArrayDeque<UnitKind>()
+    var training: UnitKind? = null
+        private set
+    var trainTicksLeft = 0
+        private set
+
+    /** Where trained units walk to, or null to stay by the building. */
+    var rally: Location? = null
+
+    private val shown = ArrayList<Scenery>()
+    private var roofShown = false
+    private var nextArrowTick = 0
+    private var waitingForHousing = false
+
+    val centre: Location get() = origin.transform(width / 2, height / 2, 0)
+
+    fun contains(x: Int, y: Int): Boolean = x >= origin.x && y >= origin.y && x < origin.x + width && y < origin.y + height
+
+    /** Chebyshev distance from [loc] to the nearest footprint tile (0 inside). */
+    fun distanceTo(loc: Location): Int {
+        val dx = max(0, max(origin.x - loc.x, loc.x - (origin.x + width - 1)))
+        val dy = max(0, max(origin.y - loc.y, loc.y - (origin.y + height - 1)))
+        return max(dx, dy)
+    }
+
+    /** Distance to the nearest point of [entity]'s area (entities larger than one tile included). */
+    fun distanceTo(entity: Entity): Int {
+        val size = entity.size()
+        var best = Int.MAX_VALUE
+        for (x in 0 until size) for (y in 0 until size) best = minOf(best, distanceTo(entity.location.transform(x, y, 0)))
+        return best
+    }
+
+    /** Walkable tiles in the ring just outside the footprint, nearest to [towards] first. */
+    fun perimeter(towards: Location? = null, ring: Int = 1): List<Location> {
+        val out = ArrayList<Location>()
+        val minX = origin.x - ring
+        val minY = origin.y - ring
+        val maxX = origin.x + width - 1 + ring
+        val maxY = origin.y + height - 1 + ring
+        for (x in minX..maxX) for (y in minY..maxY) {
+            if (x != minX && x != maxX && y != minY && y != maxY) continue
+            if (RtsGame.walkable(x, y, origin.z)) out += Location.create(x, y, origin.z)
+        }
+        if (towards != null) out.sortBy { abs(it.x - towards.x) + abs(it.y - towards.y) }
+        return out
+    }
+
+    fun place() {
+        for (x in 0 until width) for (y in 0 until height) {
+            RegionManager.addClippingFlag(origin.z, origin.x + x, origin.y + y, false, FOOTPRINT_FLAG)
+        }
+        refreshParts()
+    }
+
+    /** Finished at once (starting town centers). */
+    fun completeNow() {
+        progress = kind.buildTicks
+        health = maxHealth
+        refreshParts()
+    }
+
+    /** One worker-tick of work. Returns true when this finished the building. */
+    fun build(work: Int): Boolean {
+        if (!alive || complete) return false
+        val before = siteHealth(progress)
+        progress = minOf(kind.buildTicks, progress + work)
+        health = minOf(maxHealth, health + siteHealth(progress) - before)
+        refreshParts()
+        if (complete) {
+            game.onBuildingComplete(this)
+            return true
+        }
+        return false
+    }
+
+    /** A site starts at a tenth of its health and gains the rest as it goes up. */
+    private fun siteHealth(progress: Int): Int = maxHealth / 10 + (maxHealth - maxHealth / 10) * progress / kind.buildTicks
+
+    fun damage(amount: Int, attacker: Entity?) {
+        if (!alive || amount <= 0) return
+        health -= amount
+        game.onBuildingAttacked(this, attacker)
+        if (health <= 0) {
+            health = 0
+            destroy()
+            game.onBuildingDestroyed(this, attacker)
+        } else {
+            refreshParts()
+        }
+    }
+
+    /** Shows the objects that match construction progress and health. */
+    private fun refreshParts() {
+        if (!alive) return
+        val parts = template.parts
+        val fraction = progress.toDouble() / kind.buildTicks
+        var count = if (complete) parts.size else ceil(parts.size * fraction).toInt()
+        val roofless = complete && health < maxHealth * ROOFLESS_BELOW
+        if (roofless) count = parts.count { it.stage < 3 }
+        if (count > shown.size) {
+            for (i in shown.size until count) shown += add(parts[i])
+        } else if (count < shown.size) {
+            while (shown.size > count) SceneryBuilder.remove(shown.removeAt(shown.size - 1))
+        }
+        roofShown = shown.size == parts.size
+    }
+
+    private fun add(part: BuildingTemplates.Part): Scenery {
+        val loc = Location.create(origin.x + part.dx, origin.y + part.dy, part.z)
+        return SceneryBuilder.add(Scenery(part.id, loc, part.type, part.rotation))
+    }
+
+    /** Takes the building off the map. */
+    fun destroy() {
+        if (!alive) return
+        alive = false
+        for (s in shown) SceneryBuilder.remove(s)
+        shown.clear()
+        for (x in 0 until width) for (y in 0 until height) {
+            RegionManager.removeClippingFlag(origin.z, origin.x + x, origin.y + y, false, FOOTPRINT_FLAG)
+        }
+        // Units in training or queued here are lost with the building.
+        training = null
+        queue.clear()
+    }
+
+    // ---- training ----
+
+    /** Queues [kind]; the cost is paid now. Returns null when queued, or the reason it can't be. */
+    fun enqueue(kind: UnitKind): String? {
+        if (!alive) return "That building is gone."
+        if (!complete) return "${this.kind.displayName} isn't finished yet."
+        if (kind !in this.kind.trains) return "${this.kind.displayName} can't train ${kind.displayName.lowercase()}s."
+        if (queue.size + (if (training != null) 1 else 0) >= MAX_QUEUE) return "The queue is full ($MAX_QUEUE)."
+        if (!team.pay(kind.cost, game.settings.deathmatch)) return "Not enough resources: ${kind.displayName.lowercase()} costs ${kind.cost}."
+        queue.addLast(kind)
+        return null
+    }
+
+    /** Cancels the last queued unit, with a full refund. */
+    fun cancelLast(): Boolean {
+        val kind = queue.removeLastOrNull() ?: return false
+        team.refund(kind.cost, game.settings.deathmatch)
+        return true
+    }
+
+    fun tick() {
+        if (!alive || !complete) return
+        tickTraining()
+        if (kind.arrowRange > 0) tickArrows()
+    }
+
+    private fun tickTraining() {
+        if (training == null) {
+            val next = queue.firstOrNull() ?: return
+            if (team.population() >= team.populationCap(game.settings.unitCap)) {
+                if (!waitingForHousing) {
+                    waitingForHousing = true
+                    game.messageTeam(team, "Not enough housing to train a ${next.displayName.lowercase()}: build a house.")
+                }
+                return
+            }
+            waitingForHousing = false
+            queue.removeFirst()
+            training = next
+            trainTicksLeft = next.trainTicks
+        }
+        if (--trainTicksLeft > 0) return
+        val kind = training!!
+        training = null
+        val spot = perimeter(rally ?: game.enemyDirection(team, centre)).firstOrNull() ?: perimeter(ring = 2).firstOrNull() ?: return
+        val unit = game.spawnUnit(team, kind, spot)
+        rally?.let { unit.order(RtsUnit.Order.Move(it)) }
+    }
+
+    private fun tickArrows() {
+        if (game.tick < nextArrowTick) return
+        val target = game.nearestEnemy(team, centre, kind.arrowRange + width / 2) { distanceTo(it) <= kind.arrowRange } ?: return
+        nextArrowTick = game.tick + ARROW_TICKS
+        val start = centre
+        val dist = max(abs(start.x - target.location.x), abs(start.y - target.location.y))
+        Projectile.create(start, target.location, ARROW_GFX, 80, 36, 0, 46 + dist * 5, 15, 0).send()
+        val delay = 1 + dist / 4
+        target.impactHandler.manualHit(game.arrowSource(team), ARROW_MIN + game.random.nextInt(ARROW_MAX - ARROW_MIN + 1), HitsplatType.NORMAL, delay)
+    }
+
+    override fun toString(): String = "${team.name} ${kind.displayName.lowercase()} #$id"
+
+    companion object {
+        private var nextId = 1
+
+        /** Solid object flag, laid over the whole footprint. */
+        const val FOOTPRINT_FLAG = 0x100
+        const val ROOFLESS_BELOW = 0.35
+        const val MAX_QUEUE = 10
+        const val ARROW_TICKS = 3
+        const val ARROW_GFX = 11
+        const val ARROW_MIN = 4
+        const val ARROW_MAX = 7
+    }
+}
