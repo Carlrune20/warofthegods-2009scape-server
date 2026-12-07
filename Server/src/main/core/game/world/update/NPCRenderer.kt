@@ -7,6 +7,7 @@ import core.net.packet.IoBuffer
 import core.net.packet.PacketHeader
 import core.game.world.GameWorld
 import core.game.world.map.MapDistance
+import rts.view.RtsView
 import java.nio.ByteBuffer
 import java.util.*
 
@@ -25,17 +26,20 @@ object NPCRenderer {
         val info = player.renderInfo
         val localNPCs = info.localNPCs
         val maskBuffer = IoBuffer(-1, PacketHeader.NORMAL, ByteBuffer.allocate(1 shl 16))
+        // RTS fork: NPCs are sent around the RTS camera when it is on, over a wider area, and the
+        // count and offsets use more bits than the 530 protocol. See rts.view.RtsView.
+        val view = RtsView.npcView(player)
         buffer.setBitAccess()
-        buffer.putBits(8, localNPCs.size)
-        val toRemove: MutableList<NPC> = ArrayList()
+        buffer.putBits(RtsView.NPC_COUNT_BITS, localNPCs.size)
+        val toRemove: MutableSet<NPC> = HashSet()
         val it: Iterator<NPC> = localNPCs.iterator()
         while (it.hasNext()) {
             val npc = it.next()
-            val withinDistance = player.location.withinMaxnormDistance(npc.location, MapDistance.RENDERING.distance)
+            val withinDistance = view.contains(npc.location)
             if (npc.isHidden(player) || !withinDistance || npc.properties.isTeleporting) {
                 buffer.putBits(1, 1).putBits(2, 3)
                 toRemove.add(npc)
-                if (!withinDistance && npc.aggressiveHandler != null) {
+                if (npc.aggressiveHandler != null && !player.location.withinMaxnormDistance(npc.location, MapDistance.RENDERING.distance)) {
                     npc.aggressiveHandler.removeTolerance(player.index)
                 }
             } else if (npc.walkingQueue.runDir != -1) {
@@ -52,30 +56,29 @@ object NPCRenderer {
             }
         }
         localNPCs.removeAll(toRemove)
-        for (npc in RegionManager.getLocalNPCs(player.location, MapDistance.RENDERING.distance)) {
-            if (localNPCs.size >= 255) {
+        val known: MutableSet<NPC> = HashSet(localNPCs)
+        val offsetMask = (1 shl RtsView.NPC_OFFSET_BITS) - 1
+        var added = 0
+        for (npc in view.candidates()) {
+            if (localNPCs.size >= RtsView.MAX_LOCAL_NPCS || added >= RtsView.MAX_NEW_NPCS_PER_TICK) {
                 break
             }
-            if (localNPCs.contains(npc) || npc.isHidden(player)) {
+            if (known.contains(npc) || npc.isHidden(player)) {
                 continue
             }
             buffer.putBits(15, npc.index).putBits(1, if (npc.properties.isTeleporting) 1 else 0).putBits(3, npc.direction.ordinal)
             flagMaskUpdate(player, buffer, maskBuffer, npc, true)
-            var offsetX = npc.location.x - player.location.x
-            var offsetY = npc.location.y - player.location.y
-            if (offsetX < 0) {
-                offsetX += 32
-            }
-            if (offsetY < 0) {
-                offsetY += 32
-            }
-            buffer.putBits(5, offsetY)
+            val offsetX = (npc.location.x - player.location.x) and offsetMask
+            val offsetY = (npc.location.y - player.location.y) and offsetMask
+            buffer.putBits(RtsView.NPC_OFFSET_BITS, offsetY)
             buffer.putBits(14, npc.id)
-            buffer.putBits(5, offsetX)
+            buffer.putBits(RtsView.NPC_OFFSET_BITS, offsetX)
             if (npc.aggressiveHandler != null) {
                 npc.aggressiveHandler.playerTolerance[player.index] = GameWorld.ticks
             }
             localNPCs.add(npc)
+            known.add(npc)
+            added++
         }
         val masks = maskBuffer.toByteBuffer()
         masks.flip()

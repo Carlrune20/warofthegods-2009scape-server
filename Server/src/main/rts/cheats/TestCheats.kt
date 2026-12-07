@@ -12,9 +12,9 @@ import rts.RtsBank
 /**
  * Testing cheats for the RTS fork.
  *
- * - `::bank` fills your bank with every item at a practically unlimited amount (2,147,483,647 each),
+ * - `/bank` fills your bank with every item at a practically unlimited amount (2,147,483,647 each),
  *   all on one page and sorted into tabs (weapons, armour, accessories, runes and ammo, potions, food,
- *   tools, skilling resources; everything else in the main tab). `::bank rune` fills it with every
+ *   tools, skilling resources; everything else in the main tab). `/bank rune` fills it with every
  *   item whose name contains "rune" instead. This replaces whatever was in your bank.
  * - Right-click a skill in the skills tab and pick "Change" to type a new level (1-99); the
  *   experience is set to match. The menu option comes from the RTS client.
