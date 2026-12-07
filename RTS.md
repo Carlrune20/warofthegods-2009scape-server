@@ -10,9 +10,25 @@ The Jagex cache (`Server/data/cache`) is not stored in this repository's Git his
 object served from the upstream GitLab project (`.lfsconfig` points there). After cloning run
 `git lfs pull`, or copy `Server/data/cache` from an upstream 2009scape checkout.
 
+With Docker you don't need git-lfs: on start the container runs `scripts/FetchCache.java`, which downloads any
+cache file that is missing or only an LFS placeholder (checked against `scripts/cache-manifest.txt`) into the
+mounted `Server/data/cache`. Run it by hand with `java scripts/FetchCache.java` from the repository root.
+If the server starts without a real cache, it stops with a message saying so.
+
 ## Generated maps (prototype)
 
-`::genmap [seed]` generates a random 64x64 island region, streams it to your client and teleports you onto it.
+- `::genmap [seed] [size]` generates a flat, water-free forest map in the style of the woods west of Lumbridge
+  (default 512x512 tiles, i.e. 8x8 regions; `size` is rounded to whole 64-tile regions, 64 to 512), with goblins,
+  spiders and the odd mugger, streams it to your client and teleports you to the middle. The edge is a blocked
+  tree line. Generating a new map removes the previous map's NPCs.
+- `::genisland [seed]` is the first prototype: one 64x64 island region.
+
+## Testing cheats
+
+- `::bank` fills your bank with every item at 2,147,483,647 each (it **replaces** your bank). The bank holds
+  496 slots, so it pages: `::bank 3` for page 3, `::bank rune` for every item whose name contains "rune".
+- Right-click a skill in the skills tab and choose **Change** to type a new level (1-99); XP is set to match.
+  The option is added by the client fork (`rts.ClientCheats`).
 
 How it works:
 
@@ -27,13 +43,15 @@ How it works:
   fetch for that region. We did not reuse JS5 for this, because the client checks every JS5 group against the
   CRC table it downloaded at startup, so changed bytes under an existing group would be rejected.
 
-Packet 250 layout: `u8 action` (0 = data, 1 = clear all). Data: `u16 regionId, u8 file (0 terrain, 1 locs),
+Packet 250 layout: `u8 action` (0 = data, 1 = clear all, 2 = gzip-compressed data). Data: `u16 regionId, u8 file (0 terrain, 1 locs),
 i32 totalLength, i32 offset, u16 chunkLength, bytes[chunkLength]`.
 
 Known limits of the prototype:
 
-- Region ids are never reused within a server run (old clipping would linger), and there are ~250 free slots.
-- One region at a time; the neighbouring regions are empty, so the island is ringed by water.
+- Region ids are never reused within a server run (old clipping would linger). Each map takes its regions plus a
+  one-region margin from the empty western part of the world, so a server run fits roughly a dozen 512x512 maps;
+  restart the server to reset.
+- All regions are sent up front (about 0.2-0.3 MB compressed for 512x512), before the teleport.
 
 ## Running locally
 

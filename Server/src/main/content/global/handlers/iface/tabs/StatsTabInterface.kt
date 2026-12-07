@@ -9,8 +9,12 @@ import org.rs09.consts.Components
 
 class StatsTabInterface : InterfaceListener {
     override fun defineInterfaceListeners() {
-        on(Components.STATS_320) { player, _, _, buttonID, _, _ ->
+        on(Components.STATS_320) { player, _, opcode, buttonID, _, _ ->
             val config = skillMap[buttonID] ?: return@on true
+            if (opcode == 196) { // RTS fork: the client's extra "Change" option (button option 2)
+                rts.cheats.TestCheats.promptSetLevel(player, config.skillID)
+                return@on true
+            }
 
             if (getAttribute(player, "levelup:${config.skillID}", false)) {
                 removeAttributes(player, "levelup:${config.skillID}")

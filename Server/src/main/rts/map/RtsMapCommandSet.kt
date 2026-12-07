@@ -5,20 +5,31 @@ import core.game.system.command.sets.CommandSet
 import core.plugin.Initializable
 
 /**
- * Developer commands for the generated-map prototype.
+ * Developer commands for generated maps.
  *
- * ::genmap [seed]  generates a random 64x64 island, streams it to you and teleports you onto it.
+ * ::genmap [seed] [size]   generates a flat forest map (default 512x512 tiles, size is rounded to
+ *                          whole 64-tile regions, 64..512), streams it to you and teleports you onto it.
+ * ::genisland [seed]       the first prototype: one 64x64 island region.
  */
 @Initializable
 class RtsMapCommandSet : CommandSet(Privilege.STANDARD) {
     override fun defineCommands() {
-        define("genmap", Privilege.STANDARD, "::genmap [seed]", "Generates a random map region and teleports you onto it.") { player, args ->
+        define("genmap", Privilege.STANDARD, "::genmap [seed] [size]", "Generates a forest map (default 512x512) and teleports you onto it.") { player, args ->
             val seed = args.getOrNull(1)?.toLongOrNull() ?: System.nanoTime()
+            val sizeTiles = args.getOrNull(2)?.toIntOrNull() ?: (GeneratedMaps.MAX_REGIONS * 64)
+            val sizeRegions = ((sizeTiles + 32) / 64).coerceIn(1, GeneratedMaps.MAX_REGIONS)
             val start = System.currentTimeMillis()
-            val region = GeneratedMaps.generate(seed)
+            val map = GeneratedMaps.generateForest(seed, sizeRegions)
+            GeneratedMaps.sendPlayer(player, map)
+            notify(player, "Generated ${map.widthTiles}x${map.heightTiles} forest from seed $seed with ${map.npcs.size} NPCs " +
+                "(${System.currentTimeMillis() - start} ms).")
+        }
+
+        define("genisland", Privilege.STANDARD, "::genisland [seed]", "Generates a single 64x64 island region and teleports you onto it.") { player, args ->
+            val seed = args.getOrNull(1)?.toLongOrNull() ?: System.nanoTime()
+            val region = GeneratedMaps.generateIsland(seed)
             GeneratedMaps.sendPlayer(player, region)
-            notify(player, "Generated region ${region.regionX}_${region.regionY} from seed $seed " +
-                "(${region.terrain.size + region.locs.size} bytes, ${System.currentTimeMillis() - start} ms).")
+            notify(player, "Generated island ${region.regionX}_${region.regionY} from seed $seed.")
         }
     }
 }
