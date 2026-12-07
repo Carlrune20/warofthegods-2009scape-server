@@ -10,5 +10,5 @@ COPY . .
 # Make sure ./run has permissions
 RUN chmod +x run
 
-# Run it
-CMD ["./run"]
+# Download the cache first if Server/data/cache only holds Git LFS placeholders, then run
+CMD ["sh", "-c", "java scripts/FetchCache.java && ./run"]

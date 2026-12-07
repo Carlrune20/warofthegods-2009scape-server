@@ -10,6 +10,11 @@ The Jagex cache (`Server/data/cache`) is not stored in this repository's Git his
 object served from the upstream GitLab project (`.lfsconfig` points there). After cloning run
 `git lfs pull`, or copy `Server/data/cache` from an upstream 2009scape checkout.
 
+With Docker you don't need git-lfs: on start the container runs `scripts/FetchCache.java`, which downloads any
+cache file that is missing or only an LFS placeholder (checked against `scripts/cache-manifest.txt`) into the
+mounted `Server/data/cache`. Run it by hand with `java scripts/FetchCache.java` from the repository root.
+If the server starts without a real cache, it stops with a message saying so.
+
 ## Generated maps (prototype)
 
 `::genmap [seed]` generates a random 64x64 island region, streams it to your client and teleports you onto it.
