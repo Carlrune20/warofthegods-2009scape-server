@@ -93,12 +93,13 @@ object GeneratedMaps {
     /**
      * Generates a forest map of [sizeRegions] x [sizeRegions] regions, registers it with the server
      * and spawns its NPCs. NPCs of previously generated maps are removed.
+     * [bases] are open, level clearings (map-local x, y, radius) for RTS team bases, with no monsters nearby.
      */
     @Synchronized
-    fun generateForest(seed: Long, sizeRegions: Int): GeneratedMap {
+    fun generateForest(seed: Long, sizeRegions: Int, bases: List<IntArray> = emptyList()): GeneratedMap {
         val size = sizeRegions.coerceIn(1, MAX_REGIONS)
         val block = allocateBlock(size, size)
-        val map = ForestMapGenerator.generate(seed, block[0], block[1], size, size)
+        val map = ForestMapGenerator.generate(seed, block[0], block[1], size, size, bases)
         for (region in map.regions) regions[region.regionId] = region
         for (old in maps) {
             for (npc in old.npcs) npc.clear()

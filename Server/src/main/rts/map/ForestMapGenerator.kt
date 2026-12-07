@@ -65,7 +65,14 @@ object ForestMapGenerator {
     private const val EDGE_FOREST = 7 // dense tree line inside the blocked edge
     private const val SPAWN_CLEARING = 9
 
-    fun generate(seed: Long, baseRegionX: Int, baseRegionY: Int, regionsX: Int, regionsY: Int): GeneratedMap {
+    /** Monsters keep this far from the edge of a team base clearing. */
+    private const val BASE_MONSTER_MARGIN = 24
+
+    /**
+     * @param bases RTS team bases (map-local x, y, radius): kept clear of trees and scenery, levelled, and
+     *   free of monsters within [BASE_MONSTER_MARGIN] tiles of their edge.
+     */
+    fun generate(seed: Long, baseRegionX: Int, baseRegionY: Int, regionsX: Int, regionsY: Int, bases: List<IntArray> = emptyList()): GeneratedMap {
         val w = regionsX * 64
         val h = regionsY * 64
         val rnd = Random(seed)
@@ -97,6 +104,9 @@ object ForestMapGenerator {
             )
         }
 
+        val campClearings = clearings.size // goblin camps only go in these
+        clearings += bases
+
         for (x in 0 until w) for (y in 0 until h) {
             // Gentle rolling ground: heights 14..34 map units, i.e. roughly the Lumbridge plains.
             // Gentle hills: broad, low rises (about 8..70 map units, i.e. up to ~560 client height units).
@@ -124,6 +134,18 @@ object ForestMapGenerator {
             if (edge < EDGE_BLOCKED) {
                 blocked[x][y] = true
                 occupied[x][y] = true
+            }
+        }
+
+        // Level team bases so buildings stand straight, easing back into the hills around them.
+        for (b in bases) {
+            val level = height[b[0].coerceIn(0, w - 1)][b[1].coerceIn(0, h - 1)]
+            val outer = b[2] + 10
+            for (x in max(0, b[0] - outer)..min(w - 1, b[0] + outer)) for (y in max(0, b[1] - outer)..min(h - 1, b[1] + outer)) {
+                val d = Math.sqrt(((x - b[0]) * (x - b[0]) + (y - b[1]) * (y - b[1])).toDouble())
+                if (d > outer) continue
+                val t = ((d - b[2]) / (outer - b[2])).coerceIn(0.0, 1.0)
+                height[x][y] = (level + (height[x][y] - level) * t * t).toInt()
             }
         }
 
@@ -347,8 +369,8 @@ object ForestMapGenerator {
                 }
             }
         }
-        // Goblin camps in the clearings (not the spawn clearing).
-        for (i in 1 until clearings.size) {
+        // Goblin camps in the clearings (not the spawn clearing or team bases).
+        for (i in 1 until campClearings) {
             val c = clearings[i]
             repeat(rnd.nextInt(3, 6)) { spawnNear(GOBLINS[rnd.nextInt(GOBLINS.size)], c[0], c[1], c[2], 6) }
         }
@@ -368,8 +390,9 @@ object ForestMapGenerator {
                 spawnNear(MUGGER, p[0], p[1], 3, 8)
             }
         }
-        // Never right on top of the player.
+        // Never right on top of the player, nor near a team base.
         npcs.removeAll { abs(it.x - cx) <= SPAWN_CLEARING && abs(it.y - cy) <= SPAWN_CLEARING }
+        npcs.removeAll { n -> bases.any { b -> (n.x - b[0]) * (n.x - b[0]) + (n.y - b[1]) * (n.y - b[1]) <= (b[2] + BASE_MONSTER_MARGIN) * (b[2] + BASE_MONSTER_MARGIN) } }
 
         // Slice into regions and encode.
         val regions = ArrayList<GeneratedRegion>()

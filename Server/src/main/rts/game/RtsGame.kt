@@ -1,0 +1,461 @@
+package rts.game
+
+import core.api.sendMessage
+import core.game.node.entity.Entity
+import core.game.node.entity.combat.DeathTask
+import core.game.node.entity.npc.NPC
+import core.game.node.entity.player.Player
+import core.game.system.task.Pulse
+import core.game.world.GameWorld
+import core.game.world.map.Location
+import core.game.world.map.RegionManager
+import core.game.world.repository.Repository
+import rts.map.GeneratedMap
+import rts.map.GeneratedMaps
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
+
+/** What a new game is set up with (the lobby edits this). */
+class GameSettings {
+    class TeamSetup(var god: God, var ai: Boolean = false)
+
+    val teams = arrayListOf(TeamSetup(God.SARADOMIN), TeamSetup(God.ZAMORAK))
+
+    /** Map side in tiles (whole 64-tile regions). Smaller than `/genmap`'s default: RTS units walk a tile a tick. */
+    var mapSize = 256
+    var seed: Long? = null
+
+    /** Most units a team may have at once. */
+    var unitCap = 100
+
+    /**
+     * Nothing costs anything. On by default until gathering is in: without workers bringing in food, wood and
+     * gold the starting stock runs out after a handful of units.
+     */
+    var deathmatch = true
+
+    /** Players picked a team in the lobby: username to team index. */
+    val picks = LinkedHashMap<String, Int>()
+}
+
+/**
+ * One running game: the map, the teams, their units and buildings, and the rules that tie them
+ * together. Only one game runs at a time ([RtsGames.current]).
+ *
+ * The game ticks with the server (one [tick] per 600 ms game tick): units act, buildings build and
+ * train, computer players think, and the win check runs.
+ */
+class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List<Team>) {
+    enum class State { RUNNING, OVER }
+
+    var state = State.RUNNING
+        private set
+    var tick = 0
+        private set
+    var winner: Team? = null
+        private set
+
+    val random = Random(map.seed xor 0x5EED)
+
+    private val unitsByNpc = HashMap<NPC, RtsUnit>()
+    private val ais = HashMap<Team, RtsAi>()
+    private val arrowSources = HashMap<Team, NPC>()
+    private val selections = HashMap<String, MutableList<RtsUnit>>()
+
+    private class PendingDamage(val due: Int, val building: Building, val amount: Int, val source: Entity)
+
+    private val pendingDamage = ArrayList<PendingDamage>()
+    private var pulse: Pulse? = null
+
+    // ---- setup ----
+
+    /** Places the town centers and starting workers, and starts ticking. */
+    fun begin() {
+        keepRegionsActive(true)
+        for (team in teams) {
+            val tc = placeBuilding(team, BuildingKind.TOWN_CENTER, townCenterOrigin(team), force = true)
+                ?: error("Could not place ${team.name}'s town center")
+            tc.completeNow()
+            repeat(START_WORKERS) { i ->
+                val spot = tc.perimeter(map.toWorld(map.widthTiles / 2, map.heightTiles / 2)).getOrNull(i * 2) ?: tc.origin
+                spawnUnit(team, UnitKind.WORKER, spot)
+            }
+            arrowSources[team] = NPC.create(UnitKind.WORKER.npcId(team.god), tc.centre).also {
+                it.isWalks = false
+                it.setInvisible(true)
+                it.behavior = RtsUnit.Behavior { null }
+                it.init()
+                it.setInvisible(true)
+                it.isRespawn = false
+            }
+            if (team.ai) ais[team] = RtsAi(this, team)
+        }
+        val p = object : Pulse(1) {
+            override fun pulse(): Boolean {
+                if (this@RtsGame !== RtsGames.current) return true
+                try {
+                    tick()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                return false
+            }
+        }
+        pulse = p
+        GameWorld.Pulser.submit(p)
+    }
+
+    private fun townCenterOrigin(team: Team): Location {
+        val template = BuildingTemplates.get(BuildingKind.TOWN_CENTER, team.god)
+        return team.start.transform(-template.width / 2, -template.height / 2, 0)
+    }
+
+    /** Units only act while their region is active, so the game keeps its whole map active. */
+    private fun keepRegionsActive(active: Boolean) {
+        for (r in map.regions) {
+            val region = RegionManager.forId(r.regionId)
+            if (active) {
+                region.incrementViewAmount(REGION_VIEWER)
+                region.flagActive()
+            } else {
+                region.decrementViewAmount(REGION_VIEWER)
+            }
+        }
+    }
+
+    /** Streams the map to [player] and puts them next to their team's town center. */
+    fun bringIn(player: Player) {
+        GeneratedMaps.sendPlayer(player, map)
+        val team = teamOf(player)
+        val spot = team?.townCenters()?.firstOrNull()?.perimeter(map.toWorld(map.widthTiles / 2, map.heightTiles / 2), ring = 2)?.firstOrNull()
+        if (spot != null) player.properties.teleportLocation = spot
+        sendMessage(player, "War of the Gods: " + teams.joinToString(" vs ") { it.coloured } +
+            (if (team != null) ". You fight for ${team.coloured}." else ". You are watching.") +
+            " Type /rts help for commands.")
+    }
+
+    // ---- ticking ----
+
+    fun tick() {
+        tick++
+        if (pendingDamage.isNotEmpty()) {
+            val due = pendingDamage.filter { it.due <= tick }
+            pendingDamage.removeAll(due)
+            for (d in due) d.building.damage(d.amount, d.source)
+        }
+        for (team in teams) {
+            for (unit in team.units.toList()) unit.tick()
+            for (b in team.buildings.toList()) b.tick()
+            team.units.removeAll { !it.alive && !it.npc.isActive }
+        }
+        if (state == State.RUNNING) {
+            for (ai in ais.values) ai.tick()
+            checkDefeats()
+        }
+    }
+
+    private fun checkDefeats() {
+        for (team in teams) {
+            if (team.defeated) continue
+            if (team.townCenters().isNotEmpty()) {
+                if (team.noTownCenterDeadline >= 0) {
+                    team.noTownCenterDeadline = -1
+                    broadcast("${team.coloured} has a town center again.")
+                }
+                continue
+            }
+            if (team.units.none { it.alive && it.kind.worker }) {
+                defeat(team, "lost its last town center and has no workers left")
+                continue
+            }
+            if (team.noTownCenterDeadline < 0) {
+                team.noTownCenterDeadline = tick + REBUILD_TICKS
+                broadcast("${team.coloured} has lost its last town center! It has 2 minutes to build a new one.")
+            } else {
+                val left = team.noTownCenterDeadline - tick
+                when (left) {
+                    100 -> broadcast("${team.coloured}: 1:00 left to build a town center.")
+                    50 -> broadcast("${team.coloured}: 0:30 left to build a town center.")
+                    17 -> broadcast("${team.coloured}: 0:10 left to build a town center.")
+                }
+                if (left <= 0) defeat(team, "did not raise a new town center in time")
+            }
+        }
+        val standing = teams.filter { !it.defeated }
+        if (teams.size > 1 && standing.size <= 1) {
+            state = State.OVER
+            winner = standing.firstOrNull()
+            broadcast(if (winner != null) "${winner!!.coloured} has won the war! Type /rts newgame to set up another." else "The war is over: nobody is left standing.")
+        }
+    }
+
+    fun defeat(team: Team, why: String) {
+        if (team.defeated) return
+        team.defeated = true
+        team.noTownCenterDeadline = -1
+        broadcast("${team.coloured} is defeated: it $why.")
+        for (u in team.units.toList()) u.npc.clear()
+        team.units.clear()
+        for (b in team.buildings) b.destroy()
+        ais.remove(team)
+    }
+
+    /** Ends the game and takes everything it put on the map off again. */
+    fun end() {
+        state = State.OVER
+        pulse?.stop()
+        for (team in teams) {
+            for (u in team.units) u.npc.clear()
+            team.units.clear()
+            for (b in team.buildings) b.destroy()
+        }
+        for (npc in arrowSources.values) npc.clear()
+        arrowSources.clear()
+        unitsByNpc.clear()
+        selections.clear()
+        keepRegionsActive(false)
+    }
+
+    // ---- units ----
+
+    fun spawnUnit(team: Team, kind: UnitKind, at: Location): RtsUnit {
+        val npc = NPC.create(kind.npcId(team.god), at)
+        var unit: RtsUnit? = null
+        npc.behavior = RtsUnit.Behavior { unit }
+        npc.isWalks = false
+        npc.walkRadius = 0
+        npc.isRespawn = false
+        npc.init()
+        npc.isAggressive = false
+        npc.aggressiveHandler = null
+        npc.properties.isRetaliating = false
+        npc.setAttribute("disable:drop", true)
+        npc.isNeverWalks = true
+        RtsUnit.setupStats(npc, kind)
+        val u = RtsUnit(this, team, kind, npc)
+        unit = u
+        unitsByNpc[npc] = u
+        team.units += u
+        return u
+    }
+
+    fun unitOf(entity: Entity?): RtsUnit? = if (entity is NPC) unitsByNpc[entity] else null
+
+    fun onUnitDied(unit: RtsUnit, killer: Entity?) {
+        unit.team.units.remove(unit)
+        unitsByNpc.remove(unit.npc)
+        for (sel in selections.values) sel.remove(unit)
+    }
+
+    fun teamOf(player: Player): Team? = teams.firstOrNull { it.has(player) }
+
+    fun teamOf(entity: Entity): Team? = when (entity) {
+        is Player -> teamOf(entity)
+        is NPC -> unitOf(entity)?.team
+        else -> null
+    }
+
+    /**
+     * True when [entity] is fair game for [team]: another team's unit or player, or a wild monster.
+     * Spectators (players on no team) are nobody's enemy.
+     */
+    fun isEnemy(team: Team, entity: Entity): Boolean = when (entity) {
+        is Player -> teamOf(entity).let { it != null && it !== team && !it.defeated }
+        is NPC -> {
+            if (arrowSources.containsValue(entity)) false
+            else unitOf(entity)?.team.let { it == null || it !== team }
+        }
+        else -> false
+    }
+
+    /** The nearest enemy unit or player within [radius] of [from] (and passing [filter]). Wild monsters are not looked for. */
+    fun nearestEnemy(team: Team, from: Location, radius: Int, filter: (Entity) -> Boolean = { true }): Entity? {
+        var best: Entity? = null
+        var bestDist = Int.MAX_VALUE
+        for (other in teams) {
+            if (other === team || other.defeated) continue
+            for (u in other.units) {
+                if (!u.alive) continue
+                val d = maxDist(from, u.location)
+                if (d <= radius && d < bestDist && filter(u.npc)) {
+                    best = u.npc
+                    bestDist = d
+                }
+            }
+            for (name in other.players) {
+                val p = Repository.getPlayerByName(name) ?: continue
+                if (!p.isActive || DeathTask.isDead(p)) continue
+                val d = maxDist(from, p.location)
+                if (d <= radius && d < bestDist && filter(p)) {
+                    best = p
+                    bestDist = d
+                }
+            }
+        }
+        return best
+    }
+
+    fun nearestEnemyBuilding(team: Team, from: Location, radius: Int): Building? =
+        teams.filter { it !== team && !it.defeated }.flatMap { it.buildings }.filter { it.alive && it.distanceTo(from) <= radius }
+            .minByOrNull { it.distanceTo(from) }
+
+    fun unfinishedNear(team: Team, from: Location, radius: Int): Building? =
+        team.buildings.filter { it.alive && !it.complete && it.distanceTo(from) <= radius }.minByOrNull { it.distanceTo(from) }
+
+    /** Where the nearest enemy town center is, seen from [from] (units come out of buildings on that side). */
+    fun enemyDirection(team: Team, from: Location): Location =
+        teams.filter { it !== team }.flatMap { it.townCenters() }.minByOrNull { maxDist(from, it.centre) }?.centre
+            ?: map.toWorld(map.widthTiles / 2, map.heightTiles / 2)
+
+    fun arrowSource(team: Team): NPC = arrowSources.getValue(team)
+
+    fun scheduleBuildingDamage(building: Building, amount: Int, source: Entity, delay: Int) {
+        if (delay <= 0) building.damage(amount, source) else pendingDamage += PendingDamage(tick + delay, building, amount, source)
+    }
+
+    // ---- buildings ----
+
+    /**
+     * Why [kind] can't go at [origin] (its south-west corner), or null if it fits: inside the map, on open
+     * walkable ground, and at least [BUILDING_GAP] tiles from other buildings.
+     */
+    fun placementProblem(team: Team, kind: BuildingKind, origin: Location): String? {
+        val t = BuildingTemplates.get(kind, team.god)
+        val mapMinX = map.baseX + MAP_MARGIN
+        val mapMinY = map.baseY + MAP_MARGIN
+        val mapMaxX = map.baseX + map.widthTiles - 1 - MAP_MARGIN
+        val mapMaxY = map.baseY + map.heightTiles - 1 - MAP_MARGIN
+        if (origin.x < mapMinX || origin.y < mapMinY || origin.x + t.width - 1 > mapMaxX || origin.y + t.height - 1 > mapMaxY) {
+            return "That's too close to the edge of the map."
+        }
+        for (other in teams.flatMap { it.buildings }) {
+            if (!other.alive) continue
+            val gapX = max(other.origin.x - (origin.x + t.width), origin.x - (other.origin.x + other.width))
+            val gapY = max(other.origin.y - (origin.y + t.height), origin.y - (other.origin.y + other.height))
+            if (gapX < BUILDING_GAP && gapY < BUILDING_GAP) return "That's too close to the $other."
+        }
+        var blocked = 0
+        for (x in 0 until t.width) for (y in 0 until t.height) {
+            if (!walkable(origin.x + x, origin.y + y, origin.z)) blocked++
+        }
+        if (blocked > 0) return "The ground there isn't clear ($blocked blocked tiles: trees, rocks or scenery)."
+        return null
+    }
+
+    /** Puts down a building site for [team]. With [force], skips the placement checks (starting town centers). */
+    fun placeBuilding(team: Team, kind: BuildingKind, origin: Location, force: Boolean = false): Building? {
+        if (!force && placementProblem(team, kind, origin) != null) return null
+        val b = Building(this, team, kind, origin, BuildingTemplates.get(kind, team.god))
+        team.buildings += b
+        // Nobody may stand inside the footprint once it is blocked.
+        for (u in teams.flatMap { it.units }) {
+            if (b.contains(u.location.x, u.location.y)) b.perimeter(u.location).firstOrNull()?.let { u.npc.teleport(it) }
+        }
+        b.place()
+        return b
+    }
+
+    fun onBuildingComplete(b: Building) {
+        messageTeam(b.team, "${b.kind.displayName} finished.")
+    }
+
+    private var lastAttackWarning = HashMap<Team, Int>()
+
+    fun onBuildingAttacked(b: Building, attacker: Entity?) {
+        val last = lastAttackWarning[b.team] ?: -1000
+        if (tick - last > 50) {
+            lastAttackWarning[b.team] = tick
+            messageTeam(b.team, "Your ${b.kind.displayName.lowercase()} is under attack!")
+        }
+    }
+
+    fun onBuildingDestroyed(b: Building, attacker: Entity?) {
+        broadcast("${b.team.coloured}'s ${b.kind.displayName.lowercase()} has been destroyed.")
+    }
+
+    // ---- selection (used by commands and, later, the client's RTS view) ----
+
+    fun selection(player: Player): MutableList<RtsUnit> {
+        val sel = selections.getOrPut(player.username.lowercase()) { ArrayList() }
+        sel.removeAll { !it.alive }
+        return sel
+    }
+
+    /**
+     * Orders [units] to [dest] in a loose square formation, so they don't all pile onto one tile.
+     * With [attack], they attack-move.
+     */
+    fun orderGroup(units: List<RtsUnit>, dest: Location, attack: Boolean) {
+        val offsets = formation(units.size)
+        // Nearest unit takes the nearest slot, roughly: sort both by distance to the destination.
+        val sorted = units.sortedBy { maxDist(it.location, dest) }
+        for ((i, u) in sorted.withIndex()) {
+            val o = offsets[i]
+            var spot = dest.transform(o.first, o.second, 0)
+            if (!walkable(spot.x, spot.y, spot.z)) spot = dest
+            u.order(if (attack && !u.kind.worker) RtsUnit.Order.AttackMove(spot) else RtsUnit.Order.Move(spot))
+        }
+    }
+
+    // ---- messages ----
+
+    fun messageTeam(team: Team, message: String) {
+        for (name in team.players) Repository.getPlayerByName(name)?.let { sendMessage(it, message) }
+    }
+
+    fun broadcast(message: String) {
+        val names = teams.flatMap { it.players }.toSet()
+        for (p in Repository.players) {
+            if (p != null && (p.username.lowercase() in names || inMap(p.location))) sendMessage(p, message)
+        }
+    }
+
+    fun inMap(loc: Location): Boolean =
+        loc.x >= map.baseX && loc.y >= map.baseY && loc.x < map.baseX + map.widthTiles && loc.y < map.baseY + map.heightTiles
+
+    companion object {
+        const val START_WORKERS = 3
+        const val REBUILD_TICKS = 200 // 2 minutes
+        const val BUILDING_GAP = 2
+        const val MAP_MARGIN = 10
+        const val BASE_RADIUS = 24
+        private const val REGION_VIEWER = "rts:game"
+
+        /** Ground a unit can stand on (no wall, object, water or other block). */
+        fun walkable(x: Int, y: Int, z: Int): Boolean {
+            val flag = RegionManager.getClippingFlag(z, x, y)
+            return flag != -1 && flag and 0x1280100 == 0
+        }
+
+        fun maxDist(a: Location, b: Location): Int = max(abs(a.x - b.x), abs(a.y - b.y))
+
+        /** Slot offsets for a square formation of [n] units, centre first, one tile apart. */
+        fun formation(n: Int): List<Pair<Int, Int>> {
+            val out = ArrayList<Pair<Int, Int>>()
+            var ring = 0
+            while (out.size < n) {
+                if (ring == 0) out += 0 to 0
+                else for (dx in -ring..ring) for (dy in -ring..ring) {
+                    if (max(abs(dx), abs(dy)) == ring) out += dx to dy
+                }
+                ring++
+            }
+            return out.take(n)
+        }
+
+        /** Team base centres (map-local) evenly round a circle, the first team in the west. */
+        fun basePositions(teams: Int, size: Int): List<IntArray> {
+            val c = size / 2.0
+            val r = size * 0.34
+            return (0 until teams).map { i ->
+                val a = PI + 2 * PI * i / teams
+                intArrayOf((c + r * cos(a)).roundToInt(), (c + r * sin(a)).roundToInt(), BASE_RADIUS)
+            }
+        }
+    }
+}
