@@ -17,7 +17,7 @@ If the server starts without a real cache, it stops with a message saying so.
 
 ## Generated maps (prototype)
 
-- `::genmap [seed] [size]` generates a flat, water-free forest map in the style of the woods west of Lumbridge
+- `::genmap [seed] [size]` generates a water-free forest map in the style of the woods west of Lumbridge, on natural rolling hills
   (default 512x512 tiles, i.e. 8x8 regions; `size` is rounded to whole 64-tile regions, 64 to 512), with goblins,
   spiders and the odd mugger, streams it to your client and teleports you to the middle. The edge is a blocked
   tree line. Generating a new map removes the previous map's NPCs.
