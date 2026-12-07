@@ -53,6 +53,8 @@ sealed class Packet {
     data class QuickChat(val player: Player, val indexA: Int, val indexB: Int, val forClan: Boolean, val multiplier: Int, val offset: Int, val type: QCPacketType) : Packet()
     data class InputPromptResponse(val player: Player, val response: Any) : Packet()
     data class PlayerPrefsUpdate(val player: Player, val prefs: Int) : Packet()
+    /** RTS fork: where the client's free RTS camera looks, see rts.view.RtsView. */
+    data class RtsCamera(val player: Player, val x: Int, val y: Int, val active: Boolean) : Packet()
 
     class NoProcess : Packet()
     class UnhandledOp : Packet()

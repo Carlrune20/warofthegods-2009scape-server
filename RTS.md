@@ -17,11 +17,11 @@ If the server starts without a real cache, it stops with a message saying so.
 
 ## Generated maps (prototype)
 
-- `::genmap [seed] [size]` generates a flat, water-free forest map in the style of the woods west of Lumbridge
+- `/genmap [seed] [size]` generates a flat, water-free forest map in the style of the woods west of Lumbridge
   (default 512x512 tiles, i.e. 8x8 regions; `size` is rounded to whole 64-tile regions, 64 to 512), with goblins,
   spiders and the odd mugger, streams it to your client and teleports you to the middle. The edge is a blocked
   tree line. Generating a new map removes the previous map's NPCs.
-- `::genisland [seed]` is the first prototype: one 64x64 island region.
+- `/genisland [seed]` is the first prototype: one 64x64 island region.
 
 ## Bank and quests
 
@@ -35,9 +35,9 @@ If the server starts without a real cache, it stops with a message saying so.
 
 ## Testing cheats
 
-- `::bank` fills your bank with every item at 2,147,483,647 each (it **replaces** your bank), all on one page and
+- `/bank` fills your bank with every item at 2,147,483,647 each (it **replaces** your bank), all on one page and
   sorted into tabs: weapons, armour, shields/capes/jewellery/gloves/boots, runes and ammo, potions, food, tools and
-  skilling resources, with everything else in the main tab. `::bank rune` fills it with every item whose name
+  skilling resources, with everything else in the main tab. `/bank rune` fills it with every item whose name
   contains "rune" instead.
 - Right-click a skill in the skills tab and choose **Change** to type a new level (1-99); XP is set to match.
   The option is added by the client fork (`rts.ClientCheats`).
@@ -113,4 +113,19 @@ How it works (`Server/src/main/rts/game/`):
    (from `Server/`). No database is needed with the default `worldprops/default.conf`.
 2. In the client fork, `./gradlew run` (Gradle 7.4 needs JDK 17 or older). Its `client/config.json` points at
    `127.0.0.1`.
-3. Log in with any name/password (new accounts skip tutorial island and start in Lumbridge), then type `::genmap`.
+3. Log in with any name/password (new accounts skip tutorial island and start in Lumbridge), then type `/genmap`.
+
+## RTS view and chat (client)
+
+The War of the Gods client has a free RTS camera (V). While it is on, the client sends the tile the camera looks at
+(client packet 250, size 5: x, y, flags), and NPC updates are centred on that tile instead of on the hero
+(`rts.view.RtsView`). NPCs are only sent inside the client's 104x104 scene.
+
+The NPC update packet is wider than in the 530 protocol, so this server needs the matching client:
+
+- the local NPC count is 11 bits (up to 1000 NPCs, at most 100 new ones per tick), was 8 bits (255);
+- a new NPC's offset from the hero is 8 bits per axis, was 5 bits (+-15 tiles);
+- the view radius is 32 tiles around the hero in normal view (was 15) and 64 around the camera in RTS view.
+
+Commands are typed as `/command` in the client, and `::message` is clan chat there. The client still sends commands
+the old way, so nothing changed on the server for that except that command usage text now shows `/`.
