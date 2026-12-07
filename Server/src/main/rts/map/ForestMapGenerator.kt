@@ -26,6 +26,7 @@ object ForestMapGenerator {
 
     // Overlays
     private const val OVER_PATH = 172
+    private const val OVER_STONE = 56 // grey cobbled floor (definition 55)
 
     private const val SETTING_BLOCKED = 1
 
@@ -37,6 +38,17 @@ object ForestMapGenerator {
     private val BUSHES = intArrayOf(1124, 1125) // 1x1, blocking
     private val ROCKS = intArrayOf(2581, 2582) // 1x1
     private val GROUND_DECOR = intArrayOf(1189, 1192, 1193, 1195, 1298, 1299, 1300) // daisies, flowers, ferns
+
+    // Features
+    private const val WELL = 884 // 2x2
+    private val RUIN_WALLS = intArrayOf(4068, 4079, 24749, 11844, 12737) // broken / crumbling wall pieces, 1x1
+    private val RUIN_PILLARS = intArrayOf(36696, 36697, 36699, 36701, 36702) // ruined pillars, 1x1
+    private val RUBBLE = intArrayOf(2508, 2509) // 1x1
+    private const val RUBBLE_PILE = 12749 // 2x2
+    private const val BROKEN_CART = 23055 // 2x3
+    private const val MINE_CART = 637 // 1x1
+    /** Mining rocks, weighted: copper and tin common, then iron, coal and clay, rarely gold and mithril. */
+    private val MINE_ROCKS = intArrayOf(2090, 2091, 2090, 2091, 2094, 2095, 2094, 2095, 2092, 2093, 2092, 2096, 2097, 2108, 2109, 2098, 2102)
 
     // NPCs
     private val GOBLINS = intArrayOf(100, 101) // level 2 and 5
@@ -81,7 +93,9 @@ object ForestMapGenerator {
 
         for (x in 0 until w) for (y in 0 until h) {
             // Gentle rolling ground: heights 14..34 map units, i.e. roughly the Lumbridge plains.
-            height[x][y] = 14 + (heightNoise.fbm(x / 48.0, y / 48.0, 3) * 20).toInt()
+            // Gentle hills: broad, low rises (about 8..70 map units, i.e. up to ~560 client height units).
+            val hill = heightNoise.fbm(x / 72.0, y / 72.0, 4)
+            height[x][y] = 8 + (Math.pow(hill, 1.6) * 95).toInt()
             val m = moistureNoise.fbm(x / 20.0, y / 20.0, 3)
             val dirt = dirtNoise.fbm(x / 9.0, y / 9.0, 2)
             underlay[x][y] = when {
@@ -169,6 +183,113 @@ object ForestMapGenerator {
                 if (blocks) solid[i][j] = true
             }
             locs += MapFileEncoder.Loc(id, x, y, 0, type, rnd.nextInt(4))
+        }
+
+        // Points of interest: wells, small ruins and mines. Each reserves its area so trees stay out.
+        val features = ArrayList<IntArray>() // x, y, radius
+        fun areaFree(x0: Int, y0: Int, x1: Int, y1: Int): Boolean {
+            if (x0 < EDGE_FOREST + 2 || y0 < EDGE_FOREST + 2 || x1 >= w - EDGE_FOREST - 2 || y1 >= h - EDGE_FOREST - 2) return false
+            for (i in x0..x1) for (j in y0..y1) if (occupied[i][j] || pathTiles[i][j]) return false
+            for (f in features) {
+                val mx = (x0 + x1) / 2 - f[0]
+                val my = (y0 + y1) / 2 - f[1]
+                if (mx * mx + my * my < (f[2] + 12) * (f[2] + 12)) return false
+            }
+            for (c in clearings) {
+                val mx = (x0 + x1) / 2 - c[0]
+                val my = (y0 + y1) / 2 - c[1]
+                if (mx * mx + my * my < (c[2] + 4) * (c[2] + 4)) return false
+            }
+            return true
+        }
+        fun clearAround(cx0: Int, cy0: Int, r: Int) {
+            for (i in max(0, cx0 - r)..min(w - 1, cx0 + r)) for (j in max(0, cy0 - r)..min(h - 1, cy0 + r)) {
+                if (forest[i][j] > -0.3) forest[i][j] = -0.3 // open ground: no trees, a few flowers
+            }
+        }
+        fun findSite(size: Int): IntArray? {
+            repeat(200) {
+                val x = rnd.nextInt(w - size)
+                val y = rnd.nextInt(h - size)
+                if (areaFree(x - 2, y - 2, x + size + 1, y + size + 1)) return intArrayOf(x, y)
+            }
+            return null
+        }
+        val regionTotal = regionsX * regionsY
+
+        // Wells, about one per two regions.
+        repeat(max(1, regionTotal / 2)) {
+            val site = findSite(2) ?: return@repeat
+            if (fits(site[0], site[1], 2)) {
+                place(WELL, site[0], site[1], 2)
+                for (i in site[0] - 1..site[0] + 2) for (j in site[1] - 1..site[1] + 2) occupied[i][j] = true
+                clearAround(site[0], site[1], 4)
+                features += intArrayOf(site[0], site[1], 3)
+            }
+        }
+
+        // Small ruins: a broken square of walls with ruined pillars at the corners and rubble inside.
+        repeat(max(1, regionTotal / 3)) {
+            val size = rnd.nextInt(5, 9)
+            val site = findSite(size) ?: return@repeat
+            val (x0, y0) = site[0] to site[1]
+            val x1 = x0 + size - 1
+            val y1 = y0 + size - 1
+            for (i in x0..x1) for (j in y0..y1) {
+                underlay[i][j] = if (rnd.nextDouble() < 0.6) UNDER_DIRT else UNDER_DIRT_LIGHT
+                // What is left of the old stone floor, with grass and dirt showing through the gaps.
+                if (rnd.nextDouble() < 0.7) overlay[i][j] = OVER_STONE
+            }
+            for (i in x0..x1) for (j in y0..y1) {
+                val corner = (i == x0 || i == x1) && (j == y0 || j == y1)
+                val perimeter = i == x0 || i == x1 || j == y0 || j == y1
+                when {
+                    corner && fits(i, j, 1) -> place(RUIN_PILLARS[rnd.nextInt(RUIN_PILLARS.size)], i, j, 1)
+                    perimeter && rnd.nextDouble() < 0.75 && fits(i, j, 1) -> place(RUIN_WALLS[rnd.nextInt(RUIN_WALLS.size)], i, j, 1)
+                    !perimeter && rnd.nextDouble() < 0.08 && fits(i, j, 1) -> place(RUBBLE[rnd.nextInt(RUBBLE.size)], i, j, 1)
+                }
+            }
+            // The occasional bigger rubble pile or broken cart just outside.
+            when (rnd.nextInt(3)) {
+                0 -> if (fits(x1 + 2, y0, 2)) place(RUBBLE_PILE, x1 + 2, y0, 2)
+                1 -> if (fits(x0, y1 + 2, 2)) place(BROKEN_CART, x0, y1 + 2, 2)
+            }
+            for (i in x0 - 1..x1 + 1) for (j in y0 - 1..y1 + 1) occupied[i][j] = true
+            clearAround((x0 + x1) / 2, (y0 + y1) / 2, size / 2 + 4)
+            features += intArrayOf((x0 + x1) / 2, (y0 + y1) / 2, size / 2 + 2)
+        }
+
+        // Mines: a raised, rocky patch with a cluster of mining rocks and a mine cart.
+        repeat(max(1, regionTotal / 4)) {
+            val radius = rnd.nextInt(5, 9)
+            val site = findSite(radius * 2) ?: return@repeat
+            val mx = site[0] + radius
+            val my = site[1] + radius
+            for (i in mx - radius - 3..mx + radius + 3) for (j in my - radius - 3..my + radius + 3) {
+                val d = sqrt(((i - mx) * (i - mx) + (j - my) * (j - my)).toDouble())
+                if (d <= radius + 3) {
+                    height[i][j] += ((1 - d / (radius + 3)) * 18).toInt() // a small rise
+                }
+                if (d <= radius) underlay[i][j] = if (rnd.nextDouble() < 0.7) UNDER_DIRT else UNDER_DIRT_LIGHT
+            }
+            val rocks = rnd.nextInt(8, 17)
+            var placed = 0
+            repeat(rocks * 6) {
+                if (placed >= rocks) return@repeat
+                val rx = mx + rnd.nextInt(-radius + 1, radius)
+                val ry = my + rnd.nextInt(-radius + 1, radius)
+                // No two rocks side by side, so every rock can be reached.
+                var neighbour = false
+                for (i in rx - 1..rx + 1) for (j in ry - 1..ry + 1) if (solid[i][j]) neighbour = true
+                if (!neighbour && fits(rx, ry, 1)) {
+                    place(MINE_ROCKS[rnd.nextInt(MINE_ROCKS.size)], rx, ry, 1)
+                    placed++
+                }
+            }
+            if (fits(mx + radius, my, 1)) place(MINE_CART, mx + radius, my, 1)
+            for (i in mx - radius - 1..mx + radius + 1) for (j in my - radius - 1..my + radius + 1) occupied[i][j] = true
+            clearAround(mx, my, radius + 3)
+            features += intArrayOf(mx, my, radius + 1)
         }
 
         // The tree line on the edge: as dense as it gets.
