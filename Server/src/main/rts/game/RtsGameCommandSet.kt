@@ -37,8 +37,17 @@ object RtsCommands {
         "Units: worker, warrior, archer, cavalry. Coordinates (x y) are map tiles from the south-west corner.",
     )
 
+    private val LOBBY_CHANGES = setOf("newgame", "join", "team", "set", "deathmatch", "start", "quickgame", "quick", "end", "ai", "surrender")
+
     fun run(player: Player, sub: String, args: List<String>): String? {
+        val result = dispatch(player, sub, args)
+        if (result == null && sub in LOBBY_CHANGES) RtsNet.broadcastLobby()
+        return result
+    }
+
+    private fun dispatch(player: Player, sub: String, args: List<String>): String? {
         return when (sub) {
+            "menu" -> { RtsNet.sendLobby(player); null }
             "help" -> { HELP.forEach { player.sendMessage(it) }; null }
             "newgame" -> newGame(player)
             "lobby" -> { showLobby(player); null }
@@ -147,7 +156,8 @@ object RtsCommands {
     private fun deathmatch(player: Player, args: List<String>): String? {
         val on = args.firstOrNull()?.lowercase() != "off"
         RtsGames.settings.deathmatch = on
-        RtsGames.current?.let { if (it.settings !== RtsGames.settings) it.settings.deathmatch = on }
+        // While a new game is being set up this is a setting for that game; otherwise it also changes the running game.
+        if (!RtsGames.lobbyOpen) RtsGames.current?.let { if (it.settings !== RtsGames.settings) it.settings.deathmatch = on }
         player.sendMessage("Deathmatch ${if (on) "on: units and buildings are free" else "off: units and buildings cost resources"}.")
         return null
     }

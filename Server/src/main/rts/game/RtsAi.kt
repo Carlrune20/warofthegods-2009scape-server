@@ -68,7 +68,8 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
         if (attacking && army.size < 2) {
             attacking = false
         }
-        if (idleArmy.size >= waveSize) {
+        // A few minutes of peace first, so a new player can get going.
+        if (idleArmy.size >= waveSize && game.tick >= FIRST_ATTACK_TICK) {
             val target = game.teams.filter { it !== team && !it.defeated }.flatMap { it.buildings.filter { b -> b.alive } }
                 .minByOrNull { b -> b.distanceTo(tc.centre) + if (b.kind == BuildingKind.TOWN_CENTER) 0 else 30 } ?: return
             game.orderGroup(idleArmy, target.perimeter(tc.centre, ring = 2).firstOrNull() ?: target.centre, attack = true)
@@ -109,6 +110,8 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
         const val THINK_TICKS = 5
         const val WORKERS = 5
         const val FIRST_WAVE = 6
+        /** No attack waves before this (300 ticks is three minutes). */
+        const val FIRST_ATTACK_TICK = 300
         const val MAX_WAVE = 20
         const val DEFEND_RADIUS = 14
     }

@@ -55,6 +55,8 @@ sealed class Packet {
     data class PlayerPrefsUpdate(val player: Player, val prefs: Int) : Packet()
     /** RTS fork: where the client's free RTS camera looks, see rts.view.RtsView. */
     data class RtsCamera(val player: Player, val x: Int, val y: Int, val active: Boolean) : Packet()
+    /** RTS fork: an order from the RTS view, see rts.game.RtsNet. */
+    class RtsOrder(val player: Player, val data: ByteArray) : Packet()
 
     class NoProcess : Packet()
     class UnhandledOp : Packet()

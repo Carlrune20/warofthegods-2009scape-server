@@ -301,6 +301,9 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
 
     /** Hooks the stock NPC code calls: switches off its AI, stops friendly fire and reports deaths. */
     class Behavior(private val unit: () -> RtsUnit?) : NPCBehavior() {
+        /** For the startup class scanner, which builds every behavior once; it registers for no NPC ids. */
+        constructor() : this({ null })
+
         override fun tick(self: NPC): Boolean = false
 
         override fun canBeAttackedBy(self: NPC, attacker: Entity, style: CombatStyle, shouldSendMessage: Boolean): Boolean {

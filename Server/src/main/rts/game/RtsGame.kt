@@ -2,7 +2,6 @@ package rts.game
 
 import core.api.sendMessage
 import core.game.node.entity.Entity
-import core.game.node.entity.combat.DeathTask
 import core.game.node.entity.npc.NPC
 import core.game.node.entity.player.Player
 import core.game.system.task.Pulse
@@ -157,6 +156,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             for (ai in ais.values) ai.tick()
             checkDefeats()
         }
+        if (tick % RtsNet.STATE_TICKS == 0) RtsNet.broadcastState(this)
     }
 
     private fun checkDefeats() {
@@ -219,6 +219,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         unitsByNpc.clear()
         selections.clear()
         keepRegionsActive(false)
+        for (p in Repository.players) if (p != null && p.isActive) RtsNet.sendNoGame(p)
     }
 
     // ---- units ----
@@ -243,6 +244,8 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         team.units += u
         return u
     }
+
+    fun building(id: Int): Building? = teams.firstNotNullOfOrNull { t -> t.buildings.firstOrNull { it.id == id && it.alive } }
 
     fun unitOf(entity: Entity?): RtsUnit? = if (entity is NPC) unitsByNpc[entity] else null
 
@@ -273,7 +276,10 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         else -> false
     }
 
-    /** The nearest enemy unit or player within [radius] of [from] (and passing [filter]). Wild monsters are not looked for. */
+    /**
+     * The nearest enemy unit within [radius] of [from] (and passing [filter]). Wild monsters are not looked for, and
+     * neither are players: a commander is not picked off by units on their own, only by a direct attack order.
+     */
     fun nearestEnemy(team: Team, from: Location, radius: Int, filter: (Entity) -> Boolean = { true }): Entity? {
         var best: Entity? = null
         var bestDist = Int.MAX_VALUE
@@ -284,15 +290,6 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
                 val d = maxDist(from, u.location)
                 if (d <= radius && d < bestDist && filter(u.npc)) {
                     best = u.npc
-                    bestDist = d
-                }
-            }
-            for (name in other.players) {
-                val p = Repository.getPlayerByName(name) ?: continue
-                if (!p.isActive || DeathTask.isDead(p)) continue
-                val d = maxDist(from, p.location)
-                if (d <= radius && d < bestDist && filter(p)) {
-                    best = p
                     bestDist = d
                 }
             }

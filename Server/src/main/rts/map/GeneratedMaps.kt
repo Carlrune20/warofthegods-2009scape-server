@@ -168,7 +168,9 @@ object GeneratedMaps {
 
     private fun write(player: Player, buffer: IoBuffer) {
         val session = player.session ?: return
-        buffer.cypherOpcode(session.isaacPair.output)
+        // Bot players have a session without a cipher; they have no client to send to.
+        val isaac = session.isaacPair ?: return
+        buffer.cypherOpcode(isaac.output)
         session.write(buffer)
     }
 }
