@@ -37,6 +37,19 @@ class RtsGameTests {
         RtsGames.end()
     }
 
+    @Test fun stackedUnitsSpreadOut() {
+        val game = newGame(seed = 14, ai = false)
+        val team = game.teams[0]
+        val spot = team.townCenters().first().perimeter(ring = 6).first()
+        val units = (0 until 5).map { game.spawnUnit(team, UnitKind.WARRIOR, spot) }
+        TestUtils.advanceTicks(10, false)
+        val tiles = units.map { it.location.x to it.location.y }
+        println("Stacked warriors now at $tiles")
+        Assertions.assertEquals(units.size, tiles.toSet().size, "every warrior should have its own tile: $tiles")
+        Assertions.assertTrue(units.all { it.location.withinMaxnormDistance(spot, RtsGame.SPREAD_RADIUS) }, "they should stay close: $tiles")
+        RtsGames.end()
+    }
+
     @Test fun workersBuildAndBarracksTrains() {
         val game = newGame(seed = 12, ai = false)
         val team = game.teams[0]

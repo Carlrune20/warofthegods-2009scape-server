@@ -152,6 +152,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             for (b in team.buildings.toList()) b.tick()
             team.units.removeAll { !it.alive && !it.npc.isActive }
         }
+        spreadOut()
         if (state == State.RUNNING) {
             for (ai in ais.values) ai.tick()
             checkDefeats()
@@ -401,6 +402,54 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
 
     // ---- messages ----
 
+    /**
+     * Units standing on another unit's tile step onto the nearest free tile from which they can still do
+     * their job (fight their target, build their site, guard their spot). The unit that got there first
+     * stays; units that are walking are left alone until they stop.
+     */
+    fun spreadOut() {
+        val all = teams.flatMap { t -> t.units.filter { it.alive && it.npc.isActive } }
+        if (all.size < 2) return
+        val occupied = HashSet<Long>()
+        for (u in all) for (t in u.tiles()) occupied += key(t)
+        val claimed = HashSet<Long>()
+        for (u in all.sortedBy { it.npc.index }) {
+            if (!u.settled) continue
+            val tiles = u.tiles().map(::key)
+            if (tiles.none { it in claimed }) {
+                claimed += tiles
+                continue
+            }
+            val spot = freeSpotNear(u, occupied, claimed) ?: continue
+            val spotTiles = u.tiles(spot).map(::key)
+            claimed += spotTiles
+            occupied += spotTiles
+            u.sidestepTo(spot)
+        }
+    }
+
+    private fun freeSpotNear(u: RtsUnit, occupied: Set<Long>, claimed: Set<Long>): Location? {
+        val from = u.location
+        for (r in 1..SPREAD_RADIUS) {
+            var best: Location? = null
+            var bestD = Int.MAX_VALUE
+            for (dx in -r..r) for (dy in -r..r) {
+                if (max(abs(dx), abs(dy)) != r) continue
+                val spot = from.transform(dx, dy, 0)
+                if (!inMap(spot)) continue
+                val tiles = u.tiles(spot)
+                if (tiles.any { key(it) in claimed || key(it) in occupied || !walkable(it.x, it.y, it.z) }) continue
+                if (!u.canStandAt(spot)) continue
+                val d = dx * dx + dy * dy
+                if (d < bestD) { best = spot; bestD = d }
+            }
+            if (best != null) return best
+        }
+        return null
+    }
+
+    private fun key(l: Location): Long = (l.x.toLong() shl 32) or (l.y.toLong() and 0xFFFFFFFFL)
+
     fun messageTeam(team: Team, message: String) {
         for (name in team.players) Repository.getPlayerByName(name)?.let { sendMessage(it, message) }
     }
@@ -424,6 +473,9 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         private const val REGION_VIEWER = "rts:game"
 
         /** Ground a unit can stand on (no wall, object, water or other block). */
+        /** How far a stacked unit looks for a free tile. */
+        const val SPREAD_RADIUS = 4
+
         fun walkable(x: Int, y: Int, z: Int): Boolean {
             val flag = RegionManager.getClippingFlag(z, x, y)
             return flag != -1 && flag and 0x1280100 == 0
