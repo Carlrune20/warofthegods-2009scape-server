@@ -52,6 +52,7 @@ public final class Cache {
 	 */
 	public static void init(String path) throws Throwable {
 		log(Cache.class, Log.FINE, "Initializing cache...");
+		rts.CacheCheck.verify(path);
 		byte[] cacheFileBuffer = new byte[520];
 		RandomAccessFile containersInformFile = new RandomAccessFile(path + File.separator + "main_file_cache.idx255", "r");
 		RandomAccessFile dataFile = new RandomAccessFile(path + File.separator + "main_file_cache.dat2", "r");
