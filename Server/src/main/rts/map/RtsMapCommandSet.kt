@@ -7,7 +7,7 @@ import core.plugin.Initializable
 /**
  * Developer commands for generated maps.
  *
- * /genmap [seed] [size]   generates a flat forest map (default 512x512 tiles, size is rounded to
+ * /genmap [seed] [size]   generates a hilly forest map (default 512x512 tiles, size is rounded to
  *                          whole 64-tile regions, 64..512), streams it to you and teleports you onto it.
  * /genisland [seed]       the first prototype: one 64x64 island region.
  */

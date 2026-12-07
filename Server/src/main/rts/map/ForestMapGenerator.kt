@@ -8,10 +8,12 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * Generates a flat, water-free woodland map in the style of the forest west of Lumbridge:
+ * Generates a hilly, water-free woodland map in the style of the forest west of Lumbridge:
  * grass with dirt patches, winding dirt paths, clusters of normal trees and oaks, a few dead trees,
  * bushes, ferns, flowers and the odd rock, plus clearings. The map can span several regions; noise is
- * sampled in map coordinates so terrain flows seamlessly across region borders.
+ * sampled in map coordinates so terrain flows seamlessly across region borders. The ground rolls in
+ * natural hills ([HillTerrain]); clearings and points of interest are levelled so they are good
+ * places to build.
  *
  * The outer edge is a dense tree line on blocked tiles, so nobody can walk off the map.
  * Goblins, spiders and the occasional mugger are placed as [GeneratedMap.NpcSpawn]s.
@@ -76,12 +78,16 @@ object ForestMapGenerator {
         val w = regionsX * 64
         val h = regionsY * 64
         val rnd = Random(seed)
-        val heightNoise = ValueNoise(rnd.nextLong())
+        val terrainSeed = rnd.nextLong()
         val forestNoise = ValueNoise(rnd.nextLong())
         val moistureNoise = ValueNoise(rnd.nextLong())
         val dirtNoise = ValueNoise(rnd.nextLong())
 
-        val height = Array(w) { IntArray(h) }
+        val height = HillTerrain.generate(terrainSeed, w, h)
+        // Relative height (0 = lowest valley, 1 = highest hilltop) for grass colour.
+        var hMin = Double.MAX_VALUE
+        var hMax = -Double.MAX_VALUE
+        for (col in height) for (z in col) { hMin = min(hMin, z); hMax = max(hMax, z) }
         val underlay = Array(w) { IntArray(h) }
         val overlay = Array(w) { IntArray(h) }
         val blocked = Array(w) { BooleanArray(h) }
@@ -104,15 +110,20 @@ object ForestMapGenerator {
             )
         }
 
+        // Level the clearings: the spawn and the goblin camps sit on flat ground.
+        for ((i, c) in clearings.withIndex()) {
+            HillTerrain.flatten(height, c[0], c[1], c[2] + 1, if (i == 0) 14 else 10)
+        }
+        // Level team bases too, so buildings stand straight, easing back into the hills around them.
+        for (b in bases) HillTerrain.flatten(height, b[0], b[1], b[2], 10)
+
         val campClearings = clearings.size // goblin camps only go in these
         clearings += bases
 
         for (x in 0 until w) for (y in 0 until h) {
-            // Gentle rolling ground: heights 14..34 map units, i.e. roughly the Lumbridge plains.
-            // Gentle hills: broad, low rises (about 8..70 map units, i.e. up to ~560 client height units).
-            val hill = heightNoise.fbm(x / 72.0, y / 72.0, 4)
-            height[x][y] = 8 + (Math.pow(hill, 1.6) * 95).toInt()
-            val m = moistureNoise.fbm(x / 20.0, y / 20.0, 3)
+            // Hilltops are a touch drier, valleys a touch lusher.
+            val rel = (height[x][y] - hMin) / (hMax - hMin)
+            val m = moistureNoise.fbm(x / 20.0, y / 20.0, 3) - (rel - 0.45) * 0.3
             val dirt = dirtNoise.fbm(x / 9.0, y / 9.0, 2)
             underlay[x][y] = when {
                 dirt > 0.76 -> UNDER_DIRT
@@ -134,18 +145,6 @@ object ForestMapGenerator {
             if (edge < EDGE_BLOCKED) {
                 blocked[x][y] = true
                 occupied[x][y] = true
-            }
-        }
-
-        // Level team bases so buildings stand straight, easing back into the hills around them.
-        for (b in bases) {
-            val level = height[b[0].coerceIn(0, w - 1)][b[1].coerceIn(0, h - 1)]
-            val outer = b[2] + 10
-            for (x in max(0, b[0] - outer)..min(w - 1, b[0] + outer)) for (y in max(0, b[1] - outer)..min(h - 1, b[1] + outer)) {
-                val d = Math.sqrt(((x - b[0]) * (x - b[0]) + (y - b[1]) * (y - b[1])).toDouble())
-                if (d > outer) continue
-                val t = ((d - b[2]) / (outer - b[2])).coerceIn(0.0, 1.0)
-                height[x][y] = (level + (height[x][y] - level) * t * t).toInt()
             }
         }
 
@@ -252,6 +251,7 @@ object ForestMapGenerator {
         repeat(max(1, regionTotal / 2)) {
             val site = findSite(2) ?: return@repeat
             if (fits(site[0], site[1], 2)) {
+                HillTerrain.flatten(height, site[0] + 1, site[1] + 1, 3, 6)
                 place(WELL, site[0], site[1], 2)
                 mapIcon(ICON_WATER_SOURCE, site[0], site[1])
                 for (i in site[0] - 1..site[0] + 2) for (j in site[1] - 1..site[1] + 2) occupied[i][j] = true
@@ -267,6 +267,7 @@ object ForestMapGenerator {
             val (x0, y0) = site[0] to site[1]
             val x1 = x0 + size - 1
             val y1 = y0 + size - 1
+            HillTerrain.flatten(height, (x0 + x1) / 2, (y0 + y1) / 2, size / 2 + 2, 8)
             for (i in x0..x1) for (j in y0..y1) {
                 underlay[i][j] = if (rnd.nextDouble() < 0.6) UNDER_DIRT else UNDER_DIRT_LIGHT
                 // What is left of the old stone floor, with grass and dirt showing through the gaps.
@@ -297,10 +298,12 @@ object ForestMapGenerator {
             val site = findSite(radius * 2) ?: return@repeat
             val mx = site[0] + radius
             val my = site[1] + radius
+            HillTerrain.flatten(height, mx, my, radius + 3, 6)
             for (i in mx - radius - 3..mx + radius + 3) for (j in my - radius - 3..my + radius + 3) {
                 val d = sqrt(((i - mx) * (i - mx) + (j - my) * (j - my)).toDouble())
                 if (d <= radius + 3) {
-                    height[i][j] += ((1 - d / (radius + 3)) * 18).toInt() // a small rise
+                    val t = 1 - d / (radius + 3)
+                    height[i][j] += t * t * (3 - 2 * t) * 16 // a small, rounded rise
                 }
                 if (d <= radius) underlay[i][j] = if (rnd.nextDouble() < 0.7) UNDER_DIRT else UNDER_DIRT_LIGHT
             }
@@ -403,7 +406,7 @@ object ForestMapGenerator {
                     val x = rx * 64 + lx
                     val y = ry * 64 + ly
                     MapFileEncoder.Tile().also { t ->
-                        t.height = height[x][y]
+                        t.height = HillTerrain.toFileHeight(height[x][y])
                         t.underlay = underlay[x][y]
                         t.overlay = overlay[x][y]
                         t.settings = if (blocked[x][y]) SETTING_BLOCKED else 0
