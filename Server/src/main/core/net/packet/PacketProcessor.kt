@@ -262,6 +262,7 @@ object PacketProcessor {
                 PlayerMonitor.logPrivateChat(pkt.player, pkt.username, pkt.message)
             }
             is Packet.RtsCamera -> rts.view.RtsView.setCamera(pkt.player, pkt.x, pkt.y, pkt.active)
+            is Packet.RtsOrder -> rts.game.RtsNet.handleOrder(pkt.player, pkt.data)
             is Packet.PacketCountUpdate -> {
                 val final = pkt.count - pkt.player.interfaceManager.getPacketCount(0)
                 pkt.player.interfaceManager.getPacketCount(final)

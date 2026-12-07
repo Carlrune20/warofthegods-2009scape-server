@@ -636,6 +636,14 @@ enum class Decoders530(val opcode: Int) {
             return Packet.RtsCamera(player, x, y, flags and 1 != 0)
         }
     },
+    /** RTS fork: an order from the RTS view, decoded by rts.game.RtsNet. */
+    RTS_ORDER(251) {
+        override fun decode(player: Player, buffer: IoBuffer): Packet {
+            val data = ByteArray(buffer.toByteBuffer().remaining())
+            buffer.toByteBuffer().get(data)
+            return Packet.RtsOrder(player, data)
+        }
+    },
     GE_SET_OFFER_ITEM(111) {
         override fun decode(player: Player, buffer: IoBuffer): Packet {
             val itemId = buffer.short

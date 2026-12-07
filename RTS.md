@@ -65,6 +65,48 @@ Known limits of the prototype:
   restart the server to reset.
 - All regions are sent up front (about 0.2-0.3 MB compressed for 512x512), before the teleport.
 
+## Playing a game (first loop)
+
+Two teams, **Saradomin** against **Zamorak**, each starting with a town center and 3 workers in a levelled clearing
+on a generated forest map (256x256 by default). Workers build, buildings train units, units move and fight, and a
+team that loses its last town center has 2 minutes to raise a new one (at once if it has no workers left). The last
+team standing wins. A team nobody joins is played by the computer, so one person can play the whole loop.
+
+There is no gathering yet, so games start in **deathmatch** (everything is free); `/rts deathmatch off` makes things
+cost food, wood and gold from the starting 200/200/100. Until the client's team menu (B) and RTS orders exist, the
+game is set up and played with `/rts` commands (`/rts help` lists them):
+
+- `/rts quickgame [size] [seed]`: Saradomin vs Zamorak straight away. Or `/rts newgame`, `/rts join <team>`,
+  `/rts team add|remove|god|ai ...`, `/rts set size|seed|cap <n>`, then `/rts start`. `/rts end` ends the game.
+- `/rts build <town center|house|barracks|archery range|stables>` puts a site centred where you stand; selected
+  workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|cavalry> [count]`.
+- `/rts sel all|army|workers|<unit> [radius]`, then `/rts move` or `/rts attack` (attack-move) to where you stand,
+  or to `x y` map tiles. `/rts stop`, `/rts rally`, `/rts status`, `/rts surrender`.
+
+| Unit | God's NPC (Saradomin / Zamorak) | Trained at | Cost | Health | Hit | Speed |
+|---|---|---|---|---|---|---|
+| Worker | Farmer / Zamorak crafter | Town center | 50 F | 25 | builds, never fights | walks |
+| Warrior | White Knight / Black Knight | Barracks | 50 F 20 G | 50 | 6-9 every 4 ticks | walks |
+| Archer | Spiritual ranger / Zamorak ranger | Archery range | 40 F 40 W | 40 | 5-8 every 5 ticks, range 7 | walks |
+| Cavalry | Unicorn / Hellhound (placeholders) | Stables | 80 F 60 G | 80 | 8-11 every 4 ticks | runs (2 tiles a tick) |
+
+Buildings are copies of real RuneScape buildings (walls, furniture, upper floors and roofs read from the cache's
+landscape files): Saradomin builds like Falador, Zamorak like Varrock (`rts.game.BuildingKind` names the source
+rectangles). A site rises in order, walls first and the roof last, and a badly damaged building loses its roof. The
+town center shoots arrows at enemies within 8 tiles. Population: the town center houses 10, each house 5, up to the
+unit cap (100).
+
+How it works (`Server/src/main/rts/game/`):
+
+- Units are real cache NPCs (`RtsUnit`) whose stock AI is switched off by an `NPCBehavior`; the game drives them
+  each tick with RTS orders (move, attack-move, attack, build, idle guard with a 12-tile leash). Combat is the game's
+  own: every blow lands for a narrow damage range, with no accuracy roll and no hit immunity, so fights are far less
+  random than RuneScape's. Friendly fire is blocked; enemy players are fair game for units and can fight units.
+- Buildings (`Building`) are groups of scenery added with `SceneryBuilder`; the whole footprint is blocked for walking
+  when the site is placed. The game keeps its map's regions active so units fight with nobody watching.
+- `RtsGames` holds the lobby settings and the one running game; `RtsAi` is the computer opponent.
+- Tests: `Server/src/test/kotlin/rts/RtsGameTests.kt` plays fights, a build-and-train and a whole AI-vs-AI game.
+
 ## Running locally
 
 1. `cd Server && ./mvnw -DskipTests package`, then `java -jar target/server-1.0.0-jar-with-dependencies.jar`
