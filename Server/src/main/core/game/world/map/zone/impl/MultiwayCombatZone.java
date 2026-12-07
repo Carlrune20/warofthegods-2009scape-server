@@ -114,7 +114,8 @@ public final class MultiwayCombatZone extends MapZone {
 	
 	@Override
 	public boolean leave(Entity e, boolean logout) {
-		if (!logout && e instanceof Player) {
+		// RTS: when the whole world is multi-combat, keep the icon after leaving a multi area.
+		if (!logout && e instanceof Player && !rts.RtsCombat.MULTI_COMBAT_EVERYWHERE) {
 			Player p = (Player) e;
 			boolean resizable = p.getInterfaceManager().isResizable();
 			PacketRepository.send(CloseInterface.class, new InterfaceContext(p, p.getInterfaceManager().getWindowPaneId(), resizable ? 17 : 7, 745, true));

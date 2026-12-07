@@ -472,7 +472,8 @@ public final class Properties {
 	 * @return The multiZone.
 	 */
 	public boolean isMultiZone() {
-		return multiZone;
+		// RTS: the whole world can be one multi-combat zone.
+		return multiZone || rts.RtsCombat.MULTI_COMBAT_EVERYWHERE;
 	}
 
 	/**

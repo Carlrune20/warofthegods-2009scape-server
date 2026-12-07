@@ -57,8 +57,13 @@ class SpawnCommandSet : CommandSet(Privilege.ADMIN) {
                 npcString = "{" + npc.location.x + "," + npc.location.y + "," + npc.location.z + "," + (if (npc.isWalks) "1" else "0") + "," + npc.direction.ordinal + "}"
                 println(npcString)
             }
-            val clpbrd = Toolkit.getDefaultToolkit().systemClipboard
-            clpbrd.setContents(StringSelection(npcString), null)
+            // Copying the spawn line to the clipboard only works with a desktop; headless servers
+            // (Docker, most hosts) would throw and report the command as failed.
+            try {
+                val clpbrd = Toolkit.getDefaultToolkit().systemClipboard
+                clpbrd.setContents(StringSelection(npcString), null)
+            } catch (e: java.awt.HeadlessException) {
+            }
         }
 
         /**
