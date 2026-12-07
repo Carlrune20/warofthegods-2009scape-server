@@ -47,6 +47,12 @@ object ForestMapGenerator {
     private const val RUBBLE_PILE = 12749 // 2x2
     private const val BROKEN_CART = 23055 // 2x3
     private const val MINE_CART = 637 // 1x1
+
+    // Map icons are invisible ground-decoration locs: id = MAP_FUNCTION_BASE + map function.
+    // The client shows them on the minimap and on the generated world map.
+    private const val MAP_FUNCTION_BASE = 2733
+    private const val ICON_MINING_SITE = 8
+    private const val ICON_WATER_SOURCE = 38
     /** Mining rocks, weighted: copper and tin common, then iron, coal and clay, rarely gold and mithril. */
     private val MINE_ROCKS = intArrayOf(2090, 2091, 2090, 2091, 2094, 2095, 2094, 2095, 2092, 2093, 2092, 2096, 2097, 2108, 2109, 2098, 2102)
 
@@ -184,6 +190,9 @@ object ForestMapGenerator {
             }
             locs += MapFileEncoder.Loc(id, x, y, 0, type, rnd.nextInt(4))
         }
+        fun mapIcon(function: Int, x: Int, y: Int) {
+            locs += MapFileEncoder.Loc(MAP_FUNCTION_BASE + function, x, y, 0, 22, 0)
+        }
 
         // Points of interest: wells, small ruins and mines. Each reserves its area so trees stay out.
         val features = ArrayList<IntArray>() // x, y, radius
@@ -222,6 +231,7 @@ object ForestMapGenerator {
             val site = findSite(2) ?: return@repeat
             if (fits(site[0], site[1], 2)) {
                 place(WELL, site[0], site[1], 2)
+                mapIcon(ICON_WATER_SOURCE, site[0], site[1])
                 for (i in site[0] - 1..site[0] + 2) for (j in site[1] - 1..site[1] + 2) occupied[i][j] = true
                 clearAround(site[0], site[1], 4)
                 features += intArrayOf(site[0], site[1], 3)
@@ -287,6 +297,7 @@ object ForestMapGenerator {
                 }
             }
             if (fits(mx + radius, my, 1)) place(MINE_CART, mx + radius, my, 1)
+            mapIcon(ICON_MINING_SITE, mx, my)
             for (i in mx - radius - 1..mx + radius + 1) for (j in my - radius - 1..my + radius + 1) occupied[i][j] = true
             clearAround(mx, my, radius + 3)
             features += intArrayOf(mx, my, radius + 1)
