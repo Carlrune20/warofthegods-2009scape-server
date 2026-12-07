@@ -23,10 +23,22 @@ If the server starts without a real cache, it stops with a message saying so.
   tree line. Generating a new map removes the previous map's NPCs.
 - `::genisland [seed]` is the first prototype: one 64x64 island region.
 
+## Bank and quests
+
+- The bank holds 10,000 slots (`rts.RtsBank.SIZE`, was 496). The client fork has the same number in its own
+  `rts.RtsBank` and patches the bank inventory size and the bank scripts to it, so **server and client must be
+  updated together**. A bank tab can show at most 1,023 items (the client keeps tab sizes in 10-bit varbits);
+  the main tab has no limit. Large bank updates are split over several container packets.
+- Every quest counts as completed (`rts.RtsAccounts.NO_QUEST_REQUIREMENTS`): quest requirement checks always
+  pass, so Chivalry and Piety only need their Prayer and Defence levels, and on login every implemented quest is
+  marked complete (new and existing accounts). Quest rewards (items, XP) are not handed out.
+
 ## Testing cheats
 
-- `::bank` fills your bank with every item at 2,147,483,647 each (it **replaces** your bank). The bank holds
-  496 slots, so it pages: `::bank 3` for page 3, `::bank rune` for every item whose name contains "rune".
+- `::bank` fills your bank with every item at 2,147,483,647 each (it **replaces** your bank), all on one page and
+  sorted into tabs: weapons, armour, shields/capes/jewellery/gloves/boots, runes and ammo, potions, food, tools and
+  skilling resources, with everything else in the main tab. `::bank rune` fills it with every item whose name
+  contains "rune" instead.
 - Right-click a skill in the skills tab and choose **Change** to type a new level (1-99); XP is set to match.
   The option is added by the client fork (`rts.ClientCheats`).
 

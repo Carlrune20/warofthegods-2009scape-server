@@ -2408,6 +2408,7 @@ fun announceIfRare(player: Player, item: Item) {
 }
 
 fun hasRequirement(player: Player, req: QuestReq, message: Boolean = true) : Boolean {
+    if (rts.RtsAccounts.NO_QUEST_REQUIREMENTS) return true // RTS fork: every quest counts as done
     var (isMet, unmetReqs) = req.evaluate(player)
     val messageList = ArrayList<String>()
 
@@ -2443,6 +2444,7 @@ fun hasRequirement(player: Player, req: QuestReq, message: Boolean = true) : Boo
 
 @JvmOverloads
 fun hasRequirement(player: Player, quest: Quests, message: Boolean = true) : Boolean {
+    if (rts.RtsAccounts.NO_QUEST_REQUIREMENTS) return true // RTS fork: every quest counts as done
     val questReq = QuestRequirements.values().firstOrNull { it.quest == quest } ?: return false
     return hasRequirement(player, QuestReq(questReq), message)
 }

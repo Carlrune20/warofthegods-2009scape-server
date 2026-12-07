@@ -7,14 +7,15 @@ import core.cache.def.impl.ItemDefinition
 import core.game.node.entity.player.Player
 import core.game.node.entity.skill.Skills
 import core.game.node.item.Item
+import rts.RtsBank
 
 /**
  * Testing cheats for the RTS fork.
  *
- * - `::bank` fills your bank with every item at a practically unlimited amount (2,147,483,647 each).
- *   The bank interface holds 496 slots, so the catalogue is split into pages and can be searched:
- *   `::bank` (page 1), `::bank 3` (page 3), `::bank rune` (every item whose name contains "rune").
- *   This replaces whatever was in your bank.
+ * - `::bank` fills your bank with every item at a practically unlimited amount (2,147,483,647 each),
+ *   all on one page and sorted into tabs (weapons, armour, accessories, runes and ammo, potions, food,
+ *   tools, skilling resources; everything else in the main tab). `::bank rune` fills it with every
+ *   item whose name contains "rune" instead. This replaces whatever was in your bank.
  * - Right-click a skill in the skills tab and pick "Change" to type a new level (1-99); the
  *   experience is set to match. The menu option comes from the RTS client.
  */
@@ -41,35 +42,20 @@ object TestCheats {
 
     @JvmStatic
     fun bankCommand(player: Player, args: Array<String>) {
-        val bankSize = player.bank.capacity()
         val query = args.drop(1).joinToString(" ").trim()
-        val page = if (query.isEmpty()) 1 else query.toIntOrNull()
         val ids: List<Int>
         val label: String
-        if (page != null) {
-            val pages = (browseCatalogue.size + bankSize - 1) / bankSize
-            val p = page.coerceIn(1, pages)
-            ids = browseCatalogue.drop((p - 1) * bankSize).take(bankSize)
-            label = "page $p of $pages (::bank <page> or ::bank <name> to search)"
+        if (query.isEmpty()) {
+            ids = browseCatalogue
+            label = "every item"
         } else {
-            val matches = allItems().filter { ItemDefinition.forId(it).name.contains(query, ignoreCase = true) }
-            ids = matches.take(bankSize)
-            label = "${matches.size} items matching \"$query\"" + if (matches.size > bankSize) ", showing the first $bankSize" else ""
+            ids = allItems().filter { ItemDefinition.forId(it).name.contains(query, ignoreCase = true) }
+            label = "items matching \"$query\""
         }
-        fill(player, ids)
-        sendMessage(player, "Bank: $label.")
-    }
-
-    private fun fill(player: Player, ids: List<Int>) {
-        val bank = player.bank
-        if (bank.isOpen) bank.close()
-        bank.clear()
-        bank.tabStartSlot.fill(0)
-        for (id in ids) {
-            bank.add(Item(id, AMOUNT), false)
-        }
-        bank.update()
-        bank.open()
+        val placed = RtsBank.fillSorted(player.bank, ids.map { Item(it, AMOUNT) })
+        player.bank.open()
+        val dropped = ids.size - placed
+        sendMessage(player, "Bank: $placed $label" + if (dropped > 0) " ($dropped did not fit)." else ".")
     }
 
     /** Asks for a new level for [skill] and sets it, with matching experience. */

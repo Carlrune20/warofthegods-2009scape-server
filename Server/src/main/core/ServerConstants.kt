@@ -127,7 +127,7 @@ class ServerConstants {
         var WRITE_LOGS: Boolean = false
 
         @JvmField
-        var BANK_SIZE: Int = 496
+        var BANK_SIZE: Int = rts.RtsBank.SIZE // RTS fork: was 496
 
         @JvmField
         var BANK_BOOTH_QUICK_OPEN: Boolean = false
