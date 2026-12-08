@@ -56,6 +56,9 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         }
     }
 
+    /** Id of the building that trained this unit, or -1 (starting units). The client uses it for rally groups. */
+    var from: Int = -1
+
     var order: Order = Order.Idle
         private set
 

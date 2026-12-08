@@ -139,6 +139,28 @@ class RtsGameTests {
         enemy.order(RtsUnit.Order.Move(enemy.location))
         TestUtils.advanceTicks(10, false)
         Assertions.assertTrue(enemy.npc.skills.lifepoints < UnitKind.WARRIOR.health, "the tower should have shot the warrior")
+    @Test fun trainingAtSeveralBuildingsSpreadsByShortestQueue() {
+        val game = newGame(seed = 15, ai = false)
+        game.settings.deathmatch = false
+        val team = game.teams[0]
+        val tc = team.townCenters().first()
+        val a = game.placeBuilding(team, BuildingKind.BARRACKS, findSpot(game, team, BuildingKind.BARRACKS, tc.centre))!!
+        val b = game.placeBuilding(team, BuildingKind.BARRACKS, findSpot(game, team, BuildingKind.BARRACKS, tc.centre))!!
+        a.completeNow()
+        b.completeNow()
+        val cost = UnitKind.WARRIOR.cost
+        team.food = 1000 * (cost.food + 1); team.wood = 1000 * (cost.wood + 1); team.gold = 1000 * (cost.gold + 1)
+        // The town center can't train warriors: it is skipped, not an error.
+        Assertions.assertNull(rts.game.RtsNet.queueAt(listOf(a, b, tc), UnitKind.WARRIOR, 4))
+        Assertions.assertEquals(listOf(2, 2), listOf(a.queue.size, b.queue.size))
+        Assertions.assertTrue(tc.queue.none { it == UnitKind.WARRIOR })
+
+        // The emptier barracks fills up first, and running out of resources is reported once.
+        a.queue.clear(); b.queue.clear()
+        a.queue.addLast(UnitKind.WARRIOR); a.queue.addLast(UnitKind.WARRIOR)
+        team.food = 3 * cost.food; team.wood = 3 * cost.wood; team.gold = 3 * cost.gold
+        Assertions.assertNotNull(rts.game.RtsNet.queueAt(listOf(a, b), UnitKind.WARRIOR, 5))
+        Assertions.assertEquals(listOf(3, 2), listOf(a.queue.size, b.queue.size))
         RtsGames.end()
     }
 

@@ -23,10 +23,11 @@ import java.nio.ByteBuffer
  * | 4 place | u8 building kind, u16 x, u16 y (south-west corner), units (workers to build it) |
  * | 5 train | u16 building id, u8 unit kind, u8 count |
  * | 6 cancel | u16 building id (last queued unit, full refund) |
- * | 7 rally | u16 building id, u16 x, u16 y |
+ * | 7 rally | u16 building id, u16 x, u16 y (x = 0xFFFF clears it) |
  * | 8 stop | units |
  * | 9 lobby | nothing: asks for a [MSG_LOBBY] |
  * | 10 research | u16 building id, u8 research ([Research] ordinal; 255 cancels the research under way there) |
+ * | 10 train at several | u8 unit kind, u8 count, u16 n, n x u16 building id: [count] units spread over them, shortest queue first |
  *
  * Server -> client, opcode [SERVER_STATE] (variable short length): the first byte is the message type.
  * [MSG_STATE] is sent every [STATE_TICKS] ticks to everyone in a game, [MSG_LOBBY] when asked and when
@@ -118,18 +119,27 @@ object RtsNet {
             5 -> {
                 val b = game.building(buf.u16()) ?: return
                 val kind = UnitKind.values().getOrNull(buf.u8()) ?: return
-                val count = buf.u8().coerceIn(1, Building.MAX_QUEUE)
+                val count = buf.u8()
                 if (b.team !== team) return
-                for (i in 0 until count) {
-                    val err = b.enqueue(kind) ?: continue
-                    player.sendMessage(err)
-                    break
+                queueAt(listOf(b), kind, count)?.let { player.sendMessage(it) }
+            }
+            10 -> {
+                val kind = UnitKind.values().getOrNull(buf.u8()) ?: return
+                val count = buf.u8()
+                val n = buf.u16()
+                val bs = ArrayList<Building>(n)
+                repeat(n) {
+                    if (buf.remaining() < 2) return@repeat
+                    game.building(buf.u16())?.takeIf { it.team === team && it !in bs }?.let { bs += it }
                 }
+                queueAt(bs, kind, count)?.let { player.sendMessage(it) }
             }
             6 -> game.building(buf.u16())?.takeIf { it.team === team }?.cancelLast()
             7 -> {
                 val b = game.building(buf.u16())?.takeIf { it.team === team } ?: return
-                b.rally = loc(buf.u16(), buf.u16())
+                val x = buf.u16()
+                val y = buf.u16()
+                b.rally = if (x == 0xFFFF) null else loc(x, y)
             }
             8 -> for (u in units()) u.order(RtsUnit.Order.Idle)
             10 -> {
@@ -143,6 +153,29 @@ object RtsNet {
                 b.startResearch(research)?.let { player.sendMessage(it) }
             }
         }
+    }
+
+    /**
+     * Queues [count] units of [kind] over [buildings], each unit at whichever building has the shortest queue
+     * then. Buildings that can't train [kind] are skipped. Returns the first problem to tell the player (once,
+     * however many buildings hit it), or null.
+     */
+    fun queueAt(buildings: List<Building>, kind: UnitKind, count: Int): String? {
+        val open = buildings.filter { kind in it.kind.trains }.distinct().toMutableList()
+        if (open.isEmpty()) {
+            return buildings.firstOrNull()?.let { "${it.kind.displayName} can't train ${kind.displayName.lowercase()}s." }
+        }
+        var problem: String? = null
+        repeat(count.coerceIn(1, Building.MAX_QUEUE * open.size)) {
+            while (true) {
+                val b = open.minByOrNull { it.queue.size + (if (it.training != null) 1 else 0) } ?: return problem
+                val err = b.enqueue(kind) ?: break
+                if (problem == null) problem = err
+                if (err.startsWith("Not enough")) return problem
+                open.remove(b)
+            }
+        }
+        return problem
     }
 
     // ---- state ----
@@ -188,6 +221,9 @@ object RtsNet {
             b.put(u.team.index)
             b.put(u.kind.ordinal)
             b.put((u.npc.skills.lifepoints * 100 / u.npc.skills.maximumLifepoints.coerceAtLeast(1)).coerceIn(0, 100))
+            b.putShort(u.location.x)
+            b.putShort(u.location.y)
+            b.putShort(if (u.from < 0) 0xFFFF else u.from)
         }
         val buildings = game.teams.flatMap { t -> t.buildings.filter { it.alive } }
         b.putShort(buildings.size)
@@ -204,6 +240,8 @@ object RtsNet {
             b.put(bd.queue.size)
             b.put(bd.training?.ordinal ?: NONE)
             b.put(bd.training?.let { 100 - bd.trainTicksLeft * 100 / it.trainTicks } ?: 0)
+            b.putShort(bd.rally?.x ?: 0xFFFF)
+            b.putShort(bd.rally?.y ?: 0xFFFF)
         }
         // Footprints of my god's buildings (for the placement ghost) and prices.
         val god = team?.god ?: God.SARADOMIN
