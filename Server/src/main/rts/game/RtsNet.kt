@@ -19,17 +19,20 @@ import java.nio.ByteBuffer
  * |---|---|
  * | 1 move | u8 attackMove, u16 x, u16 y (absolute tile), units |
  * | 2 attack entity | u8 isPlayer, u16 index, units |
- * | 3 building | u16 building id, units: attack it if it's an enemy's, build it if it's ours and unfinished |
- * | 4 place | u8 building kind, u16 x, u16 y (south-west corner), units (workers to build it) |
+ * | 3 building | u16 building id, units: attack it if it's an enemy's, build it if it's ours and unfinished, repair it if it's ours and damaged |
+ * | 4 place | u8 building kind, u16 x, u16 y (south-west corner), units (workers to build it), u8 rotation (quarter turns clockwise; may be left out) |
  * | 5 train | u16 building id, u8 unit kind, u8 count |
  * | 6 cancel | u16 building id (last queued unit, full refund) |
  * | 7 rally | u16 building id, u16 x, u16 y |
  * | 8 stop | units |
  * | 9 lobby | nothing: asks for a [MSG_LOBBY] |
+ * | 11 repair | u16 building id, units (workers) |
+ * | 12 wall | u16 x1, u16 y1, u16 x2, u16 y2, units (workers): lays a wall from one tile to the other |
  *
  * Server -> client, opcode [SERVER_STATE] (variable short length): the first byte is the message type.
  * [MSG_STATE] is sent every [STATE_TICKS] ticks to everyone in a game, [MSG_LOBBY] when asked and when
- * the lobby changes. Kind numbers are the `ordinal`s of [UnitKind], [BuildingKind] and [God].
+ * the lobby changes. Each building record ends with u8 rotation and u8 look (0 finished, 1..3 build stage,
+ * 4..6 damage stage). Kind numbers are the `ordinal`s of [UnitKind], [BuildingKind] and [God].
  */
 object RtsNet {
     const val CLIENT_ORDER = 251
@@ -86,6 +89,7 @@ object RtsNet {
                 val us = units()
                 if (b.team === team) {
                     if (!b.complete) for (u in us) if (u.kind.worker) u.order(RtsUnit.Order.Build(b))
+                    else if (b.damaged) for (u in us) if (u.kind.worker) u.order(RtsUnit.Order.Repair(b))
                 } else {
                     for (u in us) if (!u.kind.worker) u.order(RtsUnit.Order.Attack(RtsUnit.Target.OfBuilding(b)))
                 }
@@ -94,7 +98,8 @@ object RtsNet {
                 val kind = BuildingKind.values().getOrNull(buf.u8()) ?: return
                 val origin = loc(buf.u16(), buf.u16())
                 val us = units()
-                val problem = game.placementProblem(team, kind, origin)
+                val rotation = buf.u8() and 3
+                val problem = game.placementProblem(team, kind, origin, rotation)
                 if (problem != null) {
                     player.sendMessage(problem)
                     return
@@ -103,7 +108,7 @@ object RtsNet {
                     player.sendMessage("Not enough resources: ${kind.displayName.lowercase()} costs ${kind.cost}.")
                     return
                 }
-                val b = game.placeBuilding(team, kind, origin) ?: return
+                val b = game.placeBuilding(team, kind, origin, rotation = rotation) ?: return
                 val workers = us.filter { it.kind.worker }.ifEmpty {
                     team.units.filter { it.alive && it.kind.worker && it.order !is RtsUnit.Order.Build }
                         .sortedBy { RtsGame.maxDist(it.location, origin) }.take(3)
@@ -127,6 +132,32 @@ object RtsNet {
                 b.rally = loc(buf.u16(), buf.u16())
             }
             8 -> for (u in units()) u.order(RtsUnit.Order.Idle)
+            11 -> {
+                val b = game.building(buf.u16())?.takeIf { it.team === team } ?: return
+                val us = units()
+                if (!b.damaged) return
+                for (u in us) if (u.kind.worker) u.order(RtsUnit.Order.Repair(b))
+            }
+            12 -> {
+                val from = loc(buf.u16(), buf.u16())
+                val to = loc(buf.u16(), buf.u16())
+                val us = units()
+                var broke = false
+                val pieces = game.placeWall(team, from, to) { cost ->
+                    team.pay(cost, game.settings.deathmatch).also { if (!it) broke = true }
+                }
+                if (broke) player.sendMessage("Not enough resources for the whole wall: each piece costs ${BuildingKind.WALL.cost}.")
+                if (pieces.isEmpty()) {
+                    if (!broke) player.sendMessage("There's no room for a wall there.")
+                    return
+                }
+                val workers = us.filter { it.kind.worker }.ifEmpty {
+                    team.units.filter { it.alive && it.kind.worker && it.order !is RtsUnit.Order.Build }
+                        .sortedBy { RtsGame.maxDist(it.location, from) }.take(3)
+                }
+                // Everyone starts at the first piece; they move on along the wall as pieces finish.
+                for (w in workers) w.order(RtsUnit.Order.Build(pieces.first()))
+            }
         }
     }
 
@@ -189,19 +220,27 @@ object RtsNet {
             b.put(bd.queue.size)
             b.put(bd.training?.ordinal ?: NONE)
             b.put(bd.training?.let { 100 - bd.trainTicksLeft * 100 / it.trainTicks } ?: 0)
+            b.put(bd.rotation)
+            b.put(lookCode(bd.lookState))
         }
-        // Footprints of my god's buildings (for the placement ghost) and prices.
-        val god = team?.god ?: God.SARADOMIN
+        // Footprints at rotation 0 (for the placement ghost; the same for every god and age) and prices.
         b.put(BuildingKind.values().size)
         for (k in BuildingKind.values()) {
-            val t = BuildingTemplates.get(k, god)
-            b.put(t.width)
-            b.put(t.height)
+            val (w, h) = BuildingLooks.size(k)
+            b.put(w)
+            b.put(h)
             putCost(b, k.cost)
         }
         b.put(UnitKind.values().size)
         for (k in UnitKind.values()) putCost(b, k.cost)
         write(player, b)
+    }
+
+    /** 0 finished, 1..3 build stage, 4..6 damage 1..3. */
+    private fun lookCode(s: BuildingLooks.State): Int = when {
+        s.stage > 0 -> s.stage
+        s.damage > 0 -> 3 + s.damage
+        else -> 0
     }
 
     private fun putCost(b: IoBuffer, c: Cost) {

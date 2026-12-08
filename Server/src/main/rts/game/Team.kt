@@ -22,6 +22,9 @@ class Team(val index: Int, val god: God) {
     var gold = 100
     var favor = 0
 
+    /** The team's age: 1 is Age I. Every building's look follows it ([BuildingLooks]). */
+    var age = 1
+
     /** The town center the team started on. */
     lateinit var start: Location
 

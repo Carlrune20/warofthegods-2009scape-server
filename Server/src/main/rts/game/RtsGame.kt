@@ -110,8 +110,8 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     }
 
     private fun townCenterOrigin(team: Team): Location {
-        val template = BuildingTemplates.get(BuildingKind.TOWN_CENTER, team.god)
-        return team.start.transform(-template.width / 2, -template.height / 2, 0)
+        val (w, h) = BuildingLooks.size(BuildingKind.TOWN_CENTER)
+        return team.start.transform(-w / 2, -h / 2, 0)
     }
 
     /** Units only act while their region is active, so the game keeps its whole map active. */
@@ -305,6 +305,10 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     fun unfinishedNear(team: Team, from: Location, radius: Int): Building? =
         team.buildings.filter { it.alive && !it.complete && it.distanceTo(from) <= radius }.minByOrNull { it.distanceTo(from) }
 
+    /** The nearest finished, damaged building of [team] within [radius] of [from] (for workers repairing). */
+    fun damagedNear(team: Team, from: Location, radius: Int): Building? =
+        team.buildings.filter { it.damaged && it.distanceTo(from) <= radius }.minByOrNull { it.distanceTo(from) }
+
     /** Where the nearest enemy town center is, seen from [from] (units come out of buildings on that side). */
     fun enemyDirection(team: Team, from: Location): Location =
         teams.filter { it !== team }.flatMap { it.townCenters() }.minByOrNull { maxDist(from, it.centre) }?.centre
@@ -319,26 +323,33 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     // ---- buildings ----
 
     /**
-     * Why [kind] can't go at [origin] (its south-west corner), or null if it fits: inside the map, on open
-     * walkable ground, and at least [BUILDING_GAP] tiles from other buildings.
+     * Why [kind] can't go at [origin] (its south-west corner) turned [rotation] quarters, or null if it fits: inside the
+     * map, on open walkable ground, and at least [BUILDING_GAP] tiles from other buildings. Wall pieces may touch
+     * each other and come within a tile of other buildings.
      */
-    fun placementProblem(team: Team, kind: BuildingKind, origin: Location): String? {
-        val t = BuildingTemplates.get(kind, team.god)
+    fun placementProblem(team: Team, kind: BuildingKind, origin: Location, rotation: Int = 0): String? {
+        val (w, h) = BuildingLooks.size(kind, rotation)
         val mapMinX = map.baseX + MAP_MARGIN
         val mapMinY = map.baseY + MAP_MARGIN
         val mapMaxX = map.baseX + map.widthTiles - 1 - MAP_MARGIN
         val mapMaxY = map.baseY + map.heightTiles - 1 - MAP_MARGIN
-        if (origin.x < mapMinX || origin.y < mapMinY || origin.x + t.width - 1 > mapMaxX || origin.y + t.height - 1 > mapMaxY) {
+        if (origin.x < mapMinX || origin.y < mapMinY || origin.x + w - 1 > mapMaxX || origin.y + h - 1 > mapMaxY) {
             return "That's too close to the edge of the map."
         }
+        val wall = kind.isWall
         for (other in teams.flatMap { it.buildings }) {
             if (!other.alive) continue
-            val gapX = max(other.origin.x - (origin.x + t.width), origin.x - (other.origin.x + other.width))
-            val gapY = max(other.origin.y - (origin.y + t.height), origin.y - (other.origin.y + other.height))
-            if (gapX < BUILDING_GAP && gapY < BUILDING_GAP) return "That's too close to the $other."
+            val need = when {
+                wall && other.kind.isWall -> 0
+                wall || other.kind.isWall -> 1
+                else -> BUILDING_GAP
+            }
+            val gapX = max(other.origin.x - (origin.x + w), origin.x - (other.origin.x + other.width))
+            val gapY = max(other.origin.y - (origin.y + h), origin.y - (other.origin.y + other.height))
+            if (gapX < need && gapY < need) return "That's too close to the $other."
         }
         var blocked = 0
-        for (x in 0 until t.width) for (y in 0 until t.height) {
+        for (x in 0 until w) for (y in 0 until h) {
             if (!walkable(origin.x + x, origin.y + y, origin.z)) blocked++
         }
         if (blocked > 0) return "The ground there isn't clear ($blocked blocked tiles: trees, rocks or scenery)."
@@ -346,9 +357,9 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     }
 
     /** Puts down a building site for [team]. With [force], skips the placement checks (starting town centers). */
-    fun placeBuilding(team: Team, kind: BuildingKind, origin: Location, force: Boolean = false): Building? {
-        if (!force && placementProblem(team, kind, origin) != null) return null
-        val b = Building(this, team, kind, origin, BuildingTemplates.get(kind, team.god))
+    fun placeBuilding(team: Team, kind: BuildingKind, origin: Location, force: Boolean = false, rotation: Int = 0): Building? {
+        if (!force && placementProblem(team, kind, origin, rotation) != null) return null
+        val b = Building(this, team, kind, origin, rotation and 3)
         team.buildings += b
         // Nobody may stand inside the footprint once it is blocked.
         for (u in teams.flatMap { it.units }) {
@@ -356,6 +367,48 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         }
         b.place()
         return b
+    }
+
+    /**
+     * Lays a wall from [from] to [to]: one piece per tile, in a straight line along a row or column, or as a staircase
+     * on a slant (so it has no diagonal gaps). Tiles where a piece can't go are skipped, so a wall can run up to
+     * a building or close a gap between walls. At most [MAX_WALL_PIECES] pieces. Returns the sites, in order
+     * from [from]; the caller pays.
+     */
+    fun wallLine(from: Location, to: Location): List<Location> {
+        val out = ArrayList<Location>()
+        var x = from.x
+        var y = from.y
+        val dx = abs(to.x - x)
+        val dy = abs(to.y - y)
+        val sx = Integer.signum(to.x - x)
+        val sy = Integer.signum(to.y - y)
+        var err = dx - dy
+        out += Location.create(x, y, from.z)
+        while ((x != to.x || y != to.y) && out.size < MAX_WALL_PIECES) {
+            // Step along one axis at a time: a slanting wall becomes a staircase without corner gaps.
+            if (y == to.y || (x != to.x && 2 * err > -dy)) {
+                err -= dy
+                x += sx
+            } else {
+                err += dx
+                y += sy
+            }
+            out += Location.create(x, y, from.z)
+        }
+        return out
+    }
+
+    /** Puts down wall sites for [team] along [wallLine], where they fit. */
+    fun placeWall(team: Team, from: Location, to: Location, pay: (Cost) -> Boolean): List<Building> {
+        val kind = BuildingKind.WALL
+        val out = ArrayList<Building>()
+        for (spot in wallLine(from, to)) {
+            if (placementProblem(team, kind, spot) != null) continue
+            if (!pay(kind.cost)) break
+            placeBuilding(team, kind, spot)?.let { out += it }
+        }
+        return out
     }
 
     fun onBuildingComplete(b: Building) {
@@ -468,6 +521,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         const val START_WORKERS = 3
         const val REBUILD_TICKS = 200 // 2 minutes
         const val BUILDING_GAP = 2
+        const val MAX_WALL_PIECES = 64
         const val MAP_MARGIN = 10
         const val BASE_RADIUS = 24
         private const val REGION_VIEWER = "rts:game"

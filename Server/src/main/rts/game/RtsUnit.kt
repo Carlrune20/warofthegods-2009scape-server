@@ -39,6 +39,8 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         data class AttackMove(val dest: Location) : Order()
         data class Attack(val target: Target) : Order()
         data class Build(val building: Building) : Order()
+        /** Workers: mend a finished, damaged building of their team (free, slower than building). */
+        data class Repair(val building: Building) : Order()
     }
 
     /** Something a unit can attack. */
@@ -123,6 +125,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     fun canStandAt(spot: Location): Boolean {
         val o = order
         if (kind.worker && o is Order.Build) return o.building.distanceTo(spot) <= 1
+        if (kind.worker && o is Order.Repair) return o.building.distanceTo(spot) <= 1
         val target = engaged
         if (target != null && target.valid) {
             val d = when (target) {
@@ -173,7 +176,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
                     moveTowards(o.dest)
                 }
             }
-            is Order.Build -> order(Order.Idle) // only workers build
+            is Order.Build, is Order.Repair -> order(Order.Idle) // only workers build
             Order.Idle -> tickIdle()
         }
     }
@@ -212,6 +215,27 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
                         nextAttackTick = game.tick + 4
                     }
                     b.build(1)
+                } else {
+                    val spot = b.perimeter(location).firstOrNull() ?: return
+                    moveTowards(spot)
+                }
+            }
+            is Order.Repair -> {
+                val b = o.building
+                if (!b.damaged) {
+                    // Mend the next damaged building nearby, if any.
+                    val next = game.damagedNear(team, location, 12)
+                    if (next != null) order(Order.Repair(next)) else order(Order.Idle)
+                    return
+                }
+                if (b.distanceTo(npc) <= 1) {
+                    if (sidestep == null) npc.walkingQueue.reset()
+                    npc.faceLocation(b.centre)
+                    if (game.tick >= nextAttackTick) {
+                        npc.animate(BUILD_ANIMATION)
+                        nextAttackTick = game.tick + 4
+                    }
+                    b.repair(1)
                 } else {
                     val spot = b.perimeter(location).firstOrNull() ?: return
                     moveTowards(spot)

@@ -49,6 +49,22 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
             if (next != null) tryBuild(next, tc.centre, idleWorkers)
         }
 
+        // Repairs: two idle workers per damaged building, at most six at once, and not while enemies are close.
+        val repairing = workers.count { it.order is RtsUnit.Order.Repair }
+        if (repairing < MAX_REPAIRERS) {
+            val spare = workers.filter { it.order is RtsUnit.Order.Idle }.toMutableList()
+            for (b in team.buildings.filter { it.damaged }) {
+                if (spare.isEmpty() || workers.count { it.order is RtsUnit.Order.Repair } >= MAX_REPAIRERS) break
+                if (game.nearestEnemy(team, b.centre, b.width / 2 + DEFEND_RADIUS) != null) continue
+                val already = workers.count { (it.order as? RtsUnit.Order.Repair)?.building === b }
+                repeat(2 - already) {
+                    val w = spare.minByOrNull { b.distanceTo(it.location) } ?: return@repeat
+                    spare.remove(w)
+                    w.order(RtsUnit.Order.Repair(b))
+                }
+            }
+        }
+
         // Training: keep two in every military queue.
         for (b in team.buildings) {
             if (!b.alive || !b.complete || b.kind == BuildingKind.TOWN_CENTER) continue
@@ -89,13 +105,13 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
     private fun tryBuild(kind: BuildingKind, near: Location, workers: List<RtsUnit>): Boolean {
         if (workers.isEmpty()) return false
         if (!team.canAfford(kind.cost, game.settings.deathmatch)) return false
-        val t = BuildingTemplates.get(kind, team.god)
+        val (tw, th) = BuildingLooks.size(kind)
         for (r in 10..40 step 3) {
             for (step in 0 until 16) {
                 val a = Math.PI * 2 * step / 16 + r
                 val cx = near.x + (Math.cos(a) * r).toInt()
                 val cy = near.y + (Math.sin(a) * r).toInt()
-                val origin = Location.create(cx - t.width / 2, cy - t.height / 2, near.z)
+                val origin = Location.create(cx - tw / 2, cy - th / 2, near.z)
                 if (game.placementProblem(team, kind, origin) != null) continue
                 if (!team.pay(kind.cost, game.settings.deathmatch)) return false
                 val b = game.placeBuilding(team, kind, origin) ?: return false
@@ -114,5 +130,6 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
         const val FIRST_ATTACK_TICK = 300
         const val MAX_WAVE = 20
         const val DEFEND_RADIUS = 14
+        const val MAX_REPAIRERS = 6
     }
 }

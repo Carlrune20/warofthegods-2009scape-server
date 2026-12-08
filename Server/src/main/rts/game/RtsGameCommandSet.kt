@@ -33,7 +33,8 @@ object RtsCommands {
         "/rts deathmatch on|off, /rts start. Or /rts quickgame [size] [seed] for Saradomin vs Zamorak straight away.",
         "Playing: /rts status, /rts build <building> (centred where you stand), /rts train <unit> [count],",
         "/rts sel all|army|workers|<unit> [radius], /rts move, /rts attack (attack-move to where you stand), /rts stop,",
-        "/rts rally, /rts surrender, /rts end. Buildings: town center, house, barracks, archery range, stables.",
+        "/rts rally, /rts surrender, /rts end. Buildings: town center, house, barracks, archery range, stables, wall.",
+        "Looks: /rts looks <building>|all|clear [god] [age] [rotation] lays out a building's looks; /rts setage <1-3>.",
         "Units: worker, warrior, archer, cavalry. Coordinates (x y) are map tiles from the south-west corner.",
     )
 
@@ -68,6 +69,8 @@ object RtsCommands {
             "rally" -> rally(player, args)
             "surrender" -> surrender(player)
             "ai" -> ai(player, args)
+            "looks" -> LookGallery.command(player, args)
+            "setage" -> setAge(player, args)
             else -> "Unknown command '$sub'. Type /rts help."
         }
     }
@@ -205,14 +208,24 @@ object RtsCommands {
         return if (x != null && y != null) game.map.toWorld(x, y) else player.location
     }
 
+    /** Testing: puts your team in an age at once, so every building takes on that age's look. */
+    private fun setAge(player: Player, args: List<String>): String? {
+        val game = game()
+        val team = myTeam(player, game)
+        val age = args.firstOrNull()?.toIntOrNull()?.takeIf { it in 1..Designs.AGES } ?: return "Usage: /rts setage <1-${Designs.AGES}>"
+        team.age = age
+        player.sendMessage("${team.coloured} is now in age $age.")
+        return null
+    }
+
     private fun build(player: Player, args: List<String>): String? {
         val game = game()
         val team = myTeam(player, game)
         val words = args.takeWhile { it.toIntOrNull() == null }
         val kind = BuildingKind.parse(words.joinToString(" ")) ?: return "Usage: /rts build <town center|house|barracks|archery range|stables> [x y]"
         val centre = localOrHere(player, game, args, words.size)
-        val t = BuildingTemplates.get(kind, team.god)
-        val origin = Location.create(centre.x - t.width / 2, centre.y - t.height / 2, centre.z)
+        val (tw, th) = BuildingLooks.size(kind)
+        val origin = Location.create(centre.x - tw / 2, centre.y - th / 2, centre.z)
         game.placementProblem(team, kind, origin)?.let { return it }
         if (!team.pay(kind.cost, game.settings.deathmatch)) return "Not enough resources: ${kind.displayName.lowercase()} costs ${kind.cost}."
         val b = game.placeBuilding(team, kind, origin) ?: return "Could not place it there."
@@ -220,7 +233,7 @@ object RtsCommands {
             team.units.filter { it.alive && it.kind.worker && it.order !is RtsUnit.Order.Build }.sortedBy { RtsGame.maxDist(it.location, origin) }.take(3)
         }
         for (w in chosen) w.order(RtsUnit.Order.Build(b))
-        player.sendMessage("${kind.displayName} placed (${t.width}x${t.height}); ${chosen.size} worker${if (chosen.size == 1) "" else "s"} on the way.")
+        player.sendMessage("${kind.displayName} placed (${tw}x$th); ${chosen.size} worker${if (chosen.size == 1) "" else "s"} on the way.")
         return null
     }
 

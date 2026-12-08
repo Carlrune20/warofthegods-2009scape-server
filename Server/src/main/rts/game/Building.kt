@@ -1,5 +1,6 @@
 package rts.game
 
+import core.api.sendGraphics
 import core.game.node.entity.Entity
 import core.game.node.entity.combat.ImpactHandler.HitsplatType
 import core.game.node.entity.impl.Projectile
@@ -7,29 +8,30 @@ import core.game.node.scenery.Scenery
 import core.game.node.scenery.SceneryBuilder
 import core.game.world.map.Location
 import core.game.world.map.RegionManager
+import core.game.world.update.flag.context.Graphics
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.max
 
 /**
- * A team's building: a group of scenery objects copied from a real RuneScape building, with health,
- * construction progress and a training queue.
+ * A team's building: a group of scenery objects (its look, see [BuildingLooks]) with health, construction
+ * progress and a training queue.
  *
- * Its footprint ([width] x [height] tiles from [origin], the south-west corner) is blocked for
- * walking from the moment it is placed, so units never get walled in. While it is built, its
- * objects appear in order (walls, then what stands inside, then upper floors, then the roof); below
- * [ROOFLESS_BELOW] health a finished building loses its roof.
+ * Its footprint ([width] x [height] tiles from [origin], the south-west corner, turned [rotation] quarters
+ * clockwise) is blocked for walking from the moment it is placed, so units never get walled in. The objects
+ * shown follow its state: build stages while it goes up, the team's age when finished, damage stages as it
+ * loses health (more worn and burning the lower it gets), and a ruin for a while after it falls. Only the
+ * objects that differ between two looks are swapped.
  */
 class Building(
     val game: RtsGame,
     val team: Team,
     val kind: BuildingKind,
     val origin: Location,
-    private val template: BuildingTemplates.Template,
+    val rotation: Int = 0,
 ) {
     val id = nextId++
-    val width: Int get() = template.width
-    val height: Int get() = template.height
+    val width: Int = BuildingLooks.size(kind, rotation).first
+    val height: Int = BuildingLooks.size(kind, rotation).second
 
     var health: Int = max(1, kind.health / 10)
         private set
@@ -51,10 +53,22 @@ class Building(
     /** Where trained units walk to, or null to stay by the building. */
     var rally: Location? = null
 
-    private val shown = ArrayList<Scenery>()
-    private var roofShown = false
+    /** The look on show, as a map from part to the scenery object placed for it. */
+    private val shown = LinkedHashMap<BuildingLooks.LookPart, Scenery>()
+    var lookState = BuildingLooks.State(1, 0)
+        private set
+    private var shownAge = 0
     private var nextArrowTick = 0
     private var waitingForHousing = false
+
+    /** Repair work not yet worth a whole hit point. */
+    private var repairCarry = 0.0
+
+    /** Game tick at which a ruin is cleared away, or -1. */
+    var ruinUntil = -1
+        private set
+
+    val damaged: Boolean get() = alive && complete && health < maxHealth
 
     val centre: Location get() = origin.transform(width / 2, height / 2, 0)
 
@@ -127,40 +141,90 @@ class Building(
         game.onBuildingAttacked(this, attacker)
         if (health <= 0) {
             health = 0
-            destroy()
+            destroy(leaveRuin = true)
             game.onBuildingDestroyed(this, attacker)
         } else {
             refreshParts()
         }
     }
 
-    /** Shows the objects that match construction progress and health. */
-    private fun refreshParts() {
+    /** Shows the look that matches construction progress, health and the team's age. */
+    fun refreshParts() {
         if (!alive) return
-        val parts = template.parts
-        val fraction = progress.toDouble() / kind.buildTicks
-        var count = if (complete) parts.size else ceil(parts.size * fraction).toInt()
-        val roofless = complete && health < maxHealth * ROOFLESS_BELOW
-        if (roofless) count = parts.count { it.stage < 3 }
-        if (count > shown.size) {
-            for (i in shown.size until count) shown += add(parts[i])
-        } else if (count < shown.size) {
-            while (shown.size > count) SceneryBuilder.remove(shown.removeAt(shown.size - 1))
+        val state = BuildingLooks.State.of(complete, progress.toDouble() / kind.buildTicks, health.toDouble() / maxHealth)
+        if (state == lookState && shownAge == team.age && shown.isNotEmpty()) return
+        lookState = state
+        shownAge = team.age
+        show(BuildingLooks.parts(kind, team.god, team.age, rotation, state, id))
+    }
+
+    /** Swaps the objects on show for [parts], touching only those that differ. */
+    private fun show(parts: List<BuildingLooks.LookPart>) {
+        val wanted = parts.toHashSet()
+        val gone = shown.keys.filter { it !in wanted }
+        for (p in gone) SceneryBuilder.remove(shown.remove(p))
+        for (p in parts) {
+            if (p in shown) continue
+            val loc = Location.create(origin.x + p.dx, origin.y + p.dy, origin.z + p.z)
+            shown[p] = SceneryBuilder.add(Scenery(p.id, loc, p.type, p.rotation))
         }
-        roofShown = shown.size == parts.size
     }
 
-    private fun add(part: BuildingTemplates.Part): Scenery {
-        val loc = Location.create(origin.x + part.dx, origin.y + part.dy, part.z)
-        return SceneryBuilder.add(Scenery(part.id, loc, part.type, part.rotation))
-    }
-
-    /** Takes the building off the map. */
-    fun destroy() {
-        if (!alive) return
-        alive = false
-        for (s in shown) SceneryBuilder.remove(s)
+    /** Takes a ruin's last objects away. */
+    fun clearRuin() {
+        for (o in shown.values) SceneryBuilder.remove(o)
         shown.clear()
+        ruinUntil = -1
+    }
+
+    /** Dust and flames burst out where it fell (for show; nobody is hurt). */
+    private fun collapse() {
+        for (i in 0 until 4) {
+            val at = origin.transform(game.random.nextInt(width), game.random.nextInt(height), 0)
+            sendGraphics(Graphics(EXPLOSION_GFX), at)
+        }
+    }
+
+    /** Smoke over a building below half health, flames and more smoke below a quarter (for show). */
+    private fun smoulder() {
+        if (lookState.damage < 2 || game.tick % 4 != id % 4) return
+        val puffs = if (lookState.damage >= 3) 3 else 1
+        repeat(puffs) {
+            val at = origin.transform(game.random.nextInt(width), game.random.nextInt(height), 0)
+            sendGraphics(Graphics(if (lookState.damage >= 3 && it == 0) FLAME_GFX else SMOKE_GFX, 100), at)
+        }
+    }
+
+    /**
+     * One worker-tick of repair on a finished, damaged building: free, and three times as slow as building it.
+     * Returns true when it is back to full health.
+     */
+    fun repair(work: Int): Boolean {
+        if (!alive || !complete || health >= maxHealth) return true
+        repairCarry += maxHealth.toDouble() * work / (kind.buildTicks * REPAIR_SLOWER)
+        val whole = repairCarry.toInt()
+        if (whole > 0) {
+            repairCarry -= whole
+            health = minOf(maxHealth, health + whole)
+            refreshParts()
+        }
+        return health >= maxHealth
+    }
+
+    /** Takes the building off the map. With [leaveRuin], a ruin stands for [RUIN_TICKS] before it is cleared. */
+    fun destroy(leaveRuin: Boolean = false) {
+        if (!alive) {
+            if (!leaveRuin) clearRuin()
+            return
+        }
+        alive = false
+        if (leaveRuin) {
+            show(BuildingLooks.parts(kind, team.god, team.age, rotation, BuildingLooks.State(0, 0, ruin = true), id))
+            ruinUntil = game.tick + RUIN_TICKS
+            collapse()
+        } else {
+            clearRuin()
+        }
         for (x in 0 until width) for (y in 0 until height) {
             RegionManager.removeClippingFlag(origin.z, origin.x + x, origin.y + y, false, FOOTPRINT_FLAG)
         }
@@ -190,7 +254,13 @@ class Building(
     }
 
     fun tick() {
-        if (!alive || !complete) return
+        if (!alive) {
+            if (ruinUntil in 0..game.tick) clearRuin()
+            return
+        }
+        if (shownAge != team.age) refreshParts()
+        if (!complete) return
+        smoulder()
         tickTraining()
         if (kind.arrowRange > 0) tickArrows()
     }
@@ -236,7 +306,12 @@ class Building(
 
         /** Solid object flag, laid over the whole footprint. */
         const val FOOTPRINT_FLAG = 0x100
-        const val ROOFLESS_BELOW = 0.35
+        const val REPAIR_SLOWER = 3
+        /** About a minute. */
+        const val RUIN_TICKS = 100
+        const val SMOKE_GFX = 86
+        const val FLAME_GFX = 453
+        const val EXPLOSION_GFX = 157
         const val MAX_QUEUE = 10
         const val ARROW_TICKS = 3
         const val ARROW_GFX = 11

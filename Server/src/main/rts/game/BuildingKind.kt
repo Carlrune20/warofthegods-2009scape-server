@@ -54,7 +54,20 @@ enum class BuildingKind(
             God.SARADOMIN to TemplateSource(2962, 3202, 10, 16), // Rimmington: house
             God.ZAMORAK to TemplateSource(3073, 3435, 13, 14), // Barbarian Village: longhall
         ),
+    ),
+    /**
+     * One tile of wall. Walls are laid as a line of pieces ([RtsGame.placeWall]) and built one after another; their
+     * look is a wooden barricade in Age I and stone after ([BuildingLooks]).
+     */
+    WALL(
+        "Wall", Cost(gold = 10), health = 600, buildTicks = 17,
+        sources = mapOf(
+            God.SARADOMIN to TemplateSource(0, 0, 1, 1), // not used: walls have their own look
+            God.ZAMORAK to TemplateSource(0, 0, 1, 1),
+        ),
     );
+
+    val isWall: Boolean get() = this == WALL
 
     companion object {
         fun parse(text: String): BuildingKind? {
