@@ -198,7 +198,7 @@ Create a new directory called 'config' into the project root.
 mkdir config
 ```
 
-Copy the server config file template in the config directory:
+Copy the server config file template in the config directory (if you skip this, the container copies the default there on start):
 
 ```bash
 cp Server/worldprops/default.conf config/default.conf
