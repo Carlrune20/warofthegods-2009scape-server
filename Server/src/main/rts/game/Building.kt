@@ -57,6 +57,19 @@ class Building(
     /** Where trained units walk to, or null to stay by the building. */
     var rally: Location? = null
 
+    /** The sell chest of a finished drop-off building (town center, storehouse). */
+    var chest: Scenery? = null
+        private set
+
+    /** The one worker working this farm. */
+    var farmer: RtsUnit? = null
+
+    /** Ticks left advancing to [ageUp]'s age, while this town center is doing that. */
+    var ageUp: AgeStep? = null
+        private set
+    var ageUpTicksLeft = 0
+        private set
+
     private val shown = ArrayList<Scenery>()
     private var roofShown = false
     private var nextArrowTick = 0
@@ -108,6 +121,15 @@ class Building(
         progress = kind.buildTicks
         health = maxHealth
         refreshParts()
+        onComplete()
+    }
+
+    private fun onComplete() {
+        if (kind.dropOff && chest == null) {
+            // On the south side, as near the middle as the ground allows.
+            val spot = perimeter(origin.transform(width / 2, -1, 0)).firstOrNull() ?: return
+            chest = SceneryBuilder.add(Scenery(Economy.CHEST_ID, spot, 10, 0))
+        }
     }
 
     /** One worker-tick of work. Returns true when this finished the building. */
@@ -118,6 +140,7 @@ class Building(
         health = minOf(maxHealth, health + siteHealth(progress) - before)
         refreshParts()
         if (complete) {
+            onComplete()
             game.onBuildingComplete(this)
             return true
         }
@@ -167,6 +190,12 @@ class Building(
         alive = false
         for (s in shown) SceneryBuilder.remove(s)
         shown.clear()
+        chest?.let { SceneryBuilder.remove(it) }
+        chest = null
+        farmer = null
+        // An unfinished age advance is refunded (the team may advance again at another town center).
+        ageUp?.let { team.refund(it.cost, game.settings.deathmatch) }
+        ageUp = null
         for (x in 0 until width) for (y in 0 until height) {
             RegionManager.removeClippingFlag(origin.z, origin.x + x, origin.y + y, false, FOOTPRINT_FLAG)
         }
@@ -233,8 +262,44 @@ class Building(
 
     fun tick() {
         if (!alive || !complete) return
-        if (research != null) tickResearch() else tickTraining()
+        when {
+            ageUp != null -> tickAgeUp()
+            research != null -> tickResearch()
+            else -> tickTraining()
+        }
         if (shoots) tickArrows()
+    }
+
+    // ---- ages ----
+
+    /** Starts advancing the team to its next age; training waits meanwhile. Returns null, or why it can't. */
+    fun startAgeUp(): String? {
+        if (!alive) return "That building is gone."
+        if (kind != BuildingKind.TOWN_CENTER) return "Only a town center can advance your age."
+        if (!complete) return "The town center isn't finished yet."
+        val step = AgeStep.after(team.age) ?: return "Your team is already in the last age."
+        if (team.buildings.any { it.alive && it.ageUp != null }) return "Your team is already advancing to ${AgeStep.name(step.age)}."
+        if (!team.pay(step.cost, game.settings.deathmatch)) return "Not enough resources: ${AgeStep.name(step.age)} costs ${step.cost}."
+        ageUp = step
+        ageUpTicksLeft = step.ticks
+        game.messageTeam(team, "Your town center starts advancing to ${AgeStep.name(step.age)}.")
+        return null
+    }
+
+    /** Stops advancing, with a full refund. */
+    fun cancelAgeUp(): Boolean {
+        val step = ageUp ?: return false
+        ageUp = null
+        team.refund(step.cost, game.settings.deathmatch)
+        return true
+    }
+
+    private fun tickAgeUp() {
+        val step = ageUp ?: return
+        if (--ageUpTicksLeft > 0) return
+        ageUp = null
+        team.age = step.age
+        game.broadcast("${team.coloured} has advanced to ${AgeStep.name(step.age)}.")
     }
 
     private fun tickTraining() {

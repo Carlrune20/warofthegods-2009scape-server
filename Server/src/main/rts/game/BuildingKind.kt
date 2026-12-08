@@ -24,10 +24,16 @@ enum class BuildingKind(
     val arrowsNeed: Research? = null,
     /** Where each god's look is copied from: the south-west corner and size of the building on the real map. */
     val sources: Map<God, TemplateSource>,
+    /** Workers bring what they gather here, and it has a sell chest for logs and ores. */
+    val dropOff: Boolean = false,
+    /** The age a team needs before it can build this. */
+    val minAge: Int = 1,
+    /** One worker works it for endless food. */
+    val farm: Boolean = false,
 ) {
     TOWN_CENTER(
         "Town center", Cost(wood = 300, gold = 200), health = 3000, buildTicks = 100, population = 10,
-        trains = listOf(UnitKind.WORKER), arrowRange = 8,
+        trains = listOf(UnitKind.WORKER), arrowRange = 8, dropOff = true,
         sources = mapOf(
             God.SARADOMIN to TemplateSource(2952, 3365, 11, 15), // Falador: the Rising Sun inn
             God.ZAMORAK to TemplateSource(3254, 3392, 10, 13), // Varrock: south-east house
@@ -79,6 +85,21 @@ enum class BuildingKind(
             God.SARADOMIN to TemplateSource(2698, 3401, 10, 9), // Seers' Village: the sorcerer's tower
             God.ZAMORAK to TemplateSource(2904, 3330, 10, 10), // west of Falador: the Dark Wizards' Tower
         ),
+    ),
+    STOREHOUSE(
+        "Storehouse", Cost(wood = 100), health = 900, buildTicks = 33, dropOff = true,
+        sources = mapOf(
+            God.SARADOMIN to TemplateSource(2949, 3384, 13, 8), // Falador: general store
+            God.ZAMORAK to TemplateSource(3213, 3410, 9, 12), // Varrock: general store
+        ),
+    ),
+    FARM(
+        "Farm", Cost(wood = 75), health = 250, buildTicks = 25, minAge = 2, farm = true,
+        sources = mapOf(
+            // A corner of the cabbage field by Falador farm, west fence and crops.
+            God.SARADOMIN to TemplateSource(3041, 3287, 12, 11, keepCrops = true),
+            God.ZAMORAK to TemplateSource(3041, 3287, 12, 11, keepCrops = true),
+        ),
     );
 
     companion object {
@@ -110,4 +131,19 @@ enum class Research(val displayName: String, val cost: Cost, val ticks: Int) {
 }
 
 /** A rectangle of the real RuneScape map that a building's look is copied from (plane 0 and the floors above). */
-data class TemplateSource(val x: Int, val y: Int, val width: Int, val height: Int)
+data class TemplateSource(val x: Int, val y: Int, val width: Int, val height: Int, val keepCrops: Boolean = false)
+
+/** Advancing to an age: what it costs and how long the town center takes. */
+class AgeStep(val age: Int, val cost: Cost, val ticks: Int) {
+    companion object {
+        val STEPS = listOf(
+            AgeStep(2, Cost(food = 400), 100), // 60 s
+            AgeStep(3, Cost(food = 800, gold = 500), 125), // 75 s
+        )
+
+        /** The next step after [age], or null at the last age. */
+        fun after(age: Int): AgeStep? = STEPS.firstOrNull { it.age == age + 1 }
+
+        fun name(age: Int): String = "Age " + when (age) { 1 -> "I"; 2 -> "II"; 3 -> "III"; 4 -> "IV"; else -> age.toString() }
+    }
+}

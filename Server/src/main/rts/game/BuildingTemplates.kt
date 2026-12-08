@@ -41,6 +41,9 @@ object BuildingTemplates {
         "counter", "notice",
     )
 
+    /** Kept in a [TemplateSource.keepCrops] copy, such as a farm field. */
+    private val CROP_NAMES = listOf("cabbage", "wheat", "potato", "onion", "plant")
+
     private val cache = ConcurrentHashMap<TemplateSource, Template>()
 
     fun get(source: TemplateSource): Template = cache.getOrPut(source) { load(source) }
@@ -65,7 +68,7 @@ object BuildingTemplates {
                 if (obj.z > 0 && !structural) continue // furniture upstairs can't be seen
                 val name = SceneryDefinition.forId(obj.id)?.name?.lowercase() ?: continue
                 if (obj.type == 22 && name == "null") continue // floor decoration such as rugs
-                if (EXCLUDED_NAMES.any { name.contains(it) }) continue
+                if (EXCLUDED_NAMES.any { name.contains(it) } && !(src.keepCrops && CROP_NAMES.any { name.contains(it) })) continue
                 parts += Part(obj.id, obj.x - src.x, obj.y - src.y, obj.z, obj.type, obj.rotation)
             }
         }
