@@ -43,7 +43,8 @@ object NPCRenderer {
                     npc.aggressiveHandler.removeTolerance(player.index)
                 }
             } else if (npc.walkingQueue.runDir != -1) {
-                buffer.putBits(1, 1).putBits(2, 2).putBits(3, npc.walkingQueue.walkDir).putBits(3, npc.walkingQueue.runDir)
+                // Running: the client reads a 1 bit (two steps) before the two directions.
+                buffer.putBits(1, 1).putBits(2, 2).putBits(1, 1).putBits(3, npc.walkingQueue.walkDir).putBits(3, npc.walkingQueue.runDir)
                 flagMaskUpdate(player, buffer, maskBuffer, npc, false)
             } else if (npc.walkingQueue.walkDir != -1) {
                 buffer.putBits(1, 1).putBits(2, 1).putBits(3, npc.walkingQueue.walkDir)
