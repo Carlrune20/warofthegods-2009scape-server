@@ -72,15 +72,17 @@ on a generated forest map (256x256 by default). Workers build, buildings train u
 team that loses its last town center has 2 minutes to raise a new one (at once if it has no workers left). The last
 team standing wins. A team nobody joins is played by the computer, so one person can play the whole loop.
 
-There is no gathering yet, so games start in **deathmatch** (everything is free); `/rts deathmatch off` makes things
-cost food, wood and gold from the starting 200/200/100. Until the client's team menu (B) and RTS orders exist, the
-game is set up and played with `/rts` commands (`/rts help` lists them):
+Games start with 200 food, 200 wood and 100 gold, and everything costs resources (`/rts deathmatch on` makes
+everything free for testing). Until the client's team menu (B) and RTS orders exist, the game can also be set up and
+played with `/rts` commands (`/rts help` lists them):
 
 - `/rts quickgame [size] [seed]`: Saradomin vs Zamorak straight away. Or `/rts newgame`, `/rts join <team>`,
   `/rts team add|remove|god|ai ...`, `/rts set size|seed|cap <n>`, then `/rts start`. `/rts end` ends the game.
-- `/rts build <town center|house|barracks|archery range|wizard tower|fortress|tower>` puts a site centred where you
-  stand; selected workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|mage|knight> [count]`.
+- `/rts build <town center|house|barracks|archery range|wizard tower|fortress|tower|storehouse|farm>` puts a site
+  centred where you stand; selected workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|mage|knight> [count]`.
   `/rts research watch towers` (at a tower) makes every tower of the team shoot.
+- `/rts gather` sends the selected workers (or every idle one) to the tree, rock or animal nearest to you, or to the
+  spot you stand on. `/rts age` advances your team to the next age at your town center.
 - `/rts sel all|army|workers|<unit> [radius]`, then `/rts move` or `/rts attack` (attack-move) to where you stand,
   or to `x y` map tiles. `/rts stop`, `/rts rally`, `/rts status`, `/rts surrender`.
 
@@ -116,6 +118,41 @@ rectangles). A site rises in order, walls first and the roof last, and a badly d
 town center shoots arrows at enemies within 8 tiles. Population: the town center houses 10, each house 5, up to the
 unit cap (100).
 
+### Economy: wood, gold and food
+
+- **Workers** gather by right-click in the RTS view (client order 10): an animal is hunted and then carved, a tree is
+  chopped, a rock mined, a farm worked, an unfinished site built. They carry **20** at a time to the nearest town
+  center or **storehouse** (100 wood), chop or mine 4 every 5 ticks and carve 6 every 5 ticks. When their tree, rock
+  or animal runs out they move to the nearest one of the same kind within 15 tiles; one they can't reach for 60
+  ticks is given up.
+- **Trees and rocks hold a fixed amount and are gone for good** once empty: no stump, no regrowth (`rts.game.Economy`).
+  A normal tree holds 150 wood. Players draw from the same pool with the stock Woodcutting and Mining skills: a
+  normal tree gives **5 logs** to a player, and each log sells for **30 wood** at the **sell chest** that stands by every
+  finished town center and storehouse ("Open" sells everything, or use one item on it). Better trees and rocks hold
+  more and give a fixed number of more valuable logs or ores, so logs x value is always what a worker gets
+  (`rts.game.Yields`):
+
+  | Tree | Logs x wood | Rock | Ores x gold |
+  |---|---|---|---|
+  | Normal, dead | 5 x 30 = 150 | Clay | 5 x 20 = 100 |
+  | Oak | 6 x 50 = 300 | Copper, tin | 5 x 30 = 150 |
+  | Willow | 6 x 70 = 420 | Coal | 5 x 50 = 250 |
+  | Teak | 6 x 80 = 480 | Iron | 5 x 60 = 300 |
+  | Maple | 5 x 120 = 600 | Silver | 5 x 70 = 350 |
+  | Mahogany | 5 x 150 = 750 | Gold | 6 x 100 = 600 |
+  | Yew | 5 x 200 = 1000 | Mithril | 6 x 120 = 720 |
+  | Magic | 4 x 400 = 1600 | Adamantite, runite | 6 x 150 = 900, 6 x 200 = 1200 |
+
+  The generated forest has normal trees, oaks, dead trees and mines of copper, tin, iron, coal, clay, gold and mithril.
+- **Animals** graze by every town center (8 chickens, 6 cows) and roam the map in herds of chickens, rams and cows,
+  one herd per two regions. They don't respawn. A dead animal (killed by a worker or a player) leaves a carcass:
+  chicken 100 food, ram 200, cow 300.
+- **Ages:** the town center advances the team (client button, `/rts age`): Age II costs 400 food and takes 100 ticks,
+  Age III 800 food and 500 gold, 125 ticks. Training waits meanwhile; cancelling or losing the town center refunds it.
+- **Farm** (Age II, 75 wood): one worker works it for 5 food every 8 ticks, for ever. The worker that finishes
+  building it stays on it; a second worker sent there looks for another free farm.
+- Favor exists in the team stock but nothing grants it yet.
+
 How it works (`Server/src/main/rts/game/`):
 
 - Units are real cache NPCs (`RtsUnit`) whose stock AI is switched off by an `NPCBehavior`; the game drives them
@@ -126,6 +163,33 @@ How it works (`Server/src/main/rts/game/`):
   when the site is placed. The game keeps its map's regions active so units fight with nobody watching.
 - `RtsGames` holds the lobby settings and the one running game; `RtsAi` is the computer opponent.
 - Tests: `Server/src/test/kotlin/rts/RtsGameTests.kt` plays fights, a build-and-train and a whole AI-vs-AI game.
+
+## Building looks, damage, repair and walls
+
+Each building has a fixed footprint (town center 20x18, house 9x9, barracks 15x14, archery range 15x13, wall 1x1)
+and a look per god and age, modelled on the mod's town hall schematics: Saradomin goes thatch and wood (Age I),
+timber (Age II), white stone (Age III); Zamorak goes dark wood and grey stone. Looks are composed in
+`BuildingDesigns.kt` from cache buildings (`TemplateSource` rectangles) plus a fenced yard, lit torch posts, a
+campfire, woodpiles, barrels, training dummies and targets. The wizard tower, fortress, tower, storehouse and farm
+have no composed design yet: they show their copied RuneScape building (`BuildingKind.sources`) in every age.
+`BuildingLooks.kt` turns a finished look into states:
+
+- **Build stages** (under 34%, 67%, 100% progress): scaffolding and material piles, then walls rising, then the roof.
+- **Damage** under 75%, 50% and 25% health: roof pieces fall in, rubble spreads and fires start on the roof and in the
+  yard (more as health drops). At 0 health the building collapses into a ruin for a minute.
+- **Age**: a building switches look when its team's age (`Team.age`) changes.
+- **Rotation**: R while placing in the client turns the building a quarter clockwise (the footprint turns too).
+
+Workers repair (right-click your own damaged building): free, three times slower than building, and they go on to the
+next damaged building nearby. The computer repairs with two idle workers per damaged building. **Walls** are placed
+point to point (two clicks); the line is a staircase without corner gaps, up to 64 pieces, paid per piece.
+
+Roofs and upper floors: the 530 client only applies dynamic scenery packets on the player's own floor, so anything on
+z>0 never showed. `UpperLocs` now sends those pieces with RTS message 4 (`u8 plane, u16 x, u16 y, u16 id (0xFFFF
+removes), u8 type, u8 rot` per entry) and the client applies them on any floor.
+
+`/rts looks <building>|all [god] [age] [state]` builds looks next to you for checking (`/rts looks clear` removes
+them, `/rts looks cam ...` points the camera); `/rts setage <1-3>` sets your team's age for testing.
 
 ## Running locally
 

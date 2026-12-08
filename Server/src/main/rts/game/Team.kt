@@ -22,6 +22,9 @@ class Team(val index: Int, val god: God) {
     var gold = 100
     var favor = 0
 
+    /** The team's age: 1 is Age I. Advancing happens at a town center ([Building.startAgeUp]); every building's look follows it ([BuildingLooks]). */
+    var age = 1
+
     /** The town center the team started on. */
     lateinit var start: Location
 
@@ -69,6 +72,20 @@ class Team(val index: Int, val god: God) {
         wood += cost.wood
         gold += cost.gold
         favor += cost.favor
+    }
+
+    fun add(resource: Resource, amount: Int) {
+        when (resource) {
+            Resource.FOOD -> food += amount
+            Resource.WOOD -> wood += amount
+            Resource.GOLD -> gold += amount
+        }
+    }
+
+    fun amount(resource: Resource): Int = when (resource) {
+        Resource.FOOD -> food
+        Resource.WOOD -> wood
+        Resource.GOLD -> gold
     }
 
     fun has(player: Player): Boolean = player.username.lowercase() in players

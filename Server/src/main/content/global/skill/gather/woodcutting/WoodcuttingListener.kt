@@ -165,6 +165,11 @@ class WoodcuttingListener : InteractionListener {
     }
 
     private fun rollDepletion(player: Player, node: Scenery, resource: WoodcuttingNode): Boolean {
+        // War of the Gods: a tree on the game map holds a fixed number of logs and is gone for good once empty.
+        rts.game.Economy.at(node.location)?.playerHarvested(node, resource.reward)?.let { felled ->
+            if (felled) playAudio(player, TREE_FALLING_2734)
+            return felled
+        }
         //transform to depleted version
         //OSRS and RS3 Wikis both agree: All trees present in 2009 are a 1/8 fell chance, aside from normal trees/dead trees which are 100%
         //OSRS: https://oldschool.runescape.wiki/w/Woodcutting scroll down to the mechanics section

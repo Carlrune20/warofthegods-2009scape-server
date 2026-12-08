@@ -32,11 +32,8 @@ class GameSettings {
     /** Most units a team may have at once. */
     var unitCap = 100
 
-    /**
-     * Nothing costs anything. On by default until gathering is in: without workers bringing in food, wood and
-     * gold the starting stock runs out after a handful of units.
-     */
-    var deathmatch = true
+    /** Nothing costs anything (`/rts deathmatch on`). Off by default: workers gather food, wood and gold. */
+    var deathmatch = false
 
     /** Players picked a team in the lobby: username to team index. */
     val picks = LinkedHashMap<String, Int>()
@@ -60,6 +57,9 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         private set
 
     val random = Random(map.seed xor 0x5EED)
+
+    /** Trees, rocks, animals and sell chests. */
+    val economy = Economy(this)
 
     private val unitsByNpc = HashMap<NPC, RtsUnit>()
     private val ais = HashMap<Team, RtsAi>()
@@ -95,6 +95,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             }
             if (team.ai) ais[team] = RtsAi(this, team)
         }
+        economy.spawnAnimals()
         val p = object : Pulse(1) {
             override fun pulse(): Boolean {
                 if (this@RtsGame !== RtsGames.current) return true
@@ -115,12 +116,12 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
      * further where the ground there doesn't fit). They don't shoot until the team researches Watch towers.
      */
     private fun placeStartingTowers(team: Team, tc: Building) {
-        val t = BuildingTemplates.get(BuildingKind.TOWER, team.god)
+        val (tw, th) = BuildingLooks.size(BuildingKind.TOWER)
         for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
             for (extra in 0 until START_TOWER_TRIES) {
                 val gap = START_TOWER_GAP + extra
-                val x = if (sx < 0) tc.origin.x - gap - t.width else tc.origin.x + tc.width + gap
-                val y = if (sy < 0) tc.origin.y - gap - t.height else tc.origin.y + tc.height + gap
+                val x = if (sx < 0) tc.origin.x - gap - tw else tc.origin.x + tc.width + gap
+                val y = if (sy < 0) tc.origin.y - gap - th else tc.origin.y + tc.height + gap
                 val origin = Location.create(x, y, tc.origin.z)
                 if (placementProblem(team, BuildingKind.TOWER, origin) != null) continue
                 placeBuilding(team, BuildingKind.TOWER, origin)?.completeNow()
@@ -132,8 +133,8 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     }
 
     private fun townCenterOrigin(team: Team): Location {
-        val template = BuildingTemplates.get(BuildingKind.TOWN_CENTER, team.god)
-        return team.start.transform(-template.width / 2, -template.height / 2, 0)
+        val (w, h) = BuildingLooks.size(BuildingKind.TOWN_CENTER)
+        return team.start.transform(-w / 2, -h / 2, 0)
     }
 
     /** Units only act while their region is active, so the game keeps its whole map active. */
@@ -239,6 +240,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         }
         for (npc in arrowSources.values) npc.clear()
         arrowSources.clear()
+        economy.clear()
         unitsByNpc.clear()
         selections.clear()
         keepRegionsActive(false)
@@ -348,6 +350,10 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     fun unfinishedNear(team: Team, from: Location, radius: Int): Building? =
         team.buildings.filter { it.alive && !it.complete && it.distanceTo(from) <= radius }.minByOrNull { it.distanceTo(from) }
 
+    /** The nearest finished, damaged building of [team] within [radius] of [from] (for workers repairing). */
+    fun damagedNear(team: Team, from: Location, radius: Int): Building? =
+        team.buildings.filter { it.damaged && it.distanceTo(from) <= radius }.minByOrNull { it.distanceTo(from) }
+
     /** Where the nearest enemy town center is, seen from [from] (units come out of buildings on that side). */
     fun enemyDirection(team: Team, from: Location): Location =
         teams.filter { it !== team }.flatMap { it.townCenters() }.minByOrNull { maxDist(from, it.centre) }?.centre
@@ -362,26 +368,34 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     // ---- buildings ----
 
     /**
-     * Why [kind] can't go at [origin] (its south-west corner), or null if it fits: inside the map, on open
-     * walkable ground, and at least [BUILDING_GAP] tiles from other buildings.
+     * Why [kind] can't go at [origin] (its south-west corner) turned [rotation] quarters, or null if it fits: inside the
+     * map, on open walkable ground, and at least [BUILDING_GAP] tiles from other buildings. Wall pieces may touch
+     * each other and come within a tile of other buildings.
      */
-    fun placementProblem(team: Team, kind: BuildingKind, origin: Location): String? {
-        val t = BuildingTemplates.get(kind, team.god)
+    fun placementProblem(team: Team, kind: BuildingKind, origin: Location, rotation: Int = 0): String? {
+        if (team.age < kind.minAge) return "${kind.displayName} needs ${AgeStep.name(kind.minAge)}: advance at your town center."
+        val (w, h) = BuildingLooks.size(kind, rotation)
         val mapMinX = map.baseX + MAP_MARGIN
         val mapMinY = map.baseY + MAP_MARGIN
         val mapMaxX = map.baseX + map.widthTiles - 1 - MAP_MARGIN
         val mapMaxY = map.baseY + map.heightTiles - 1 - MAP_MARGIN
-        if (origin.x < mapMinX || origin.y < mapMinY || origin.x + t.width - 1 > mapMaxX || origin.y + t.height - 1 > mapMaxY) {
+        if (origin.x < mapMinX || origin.y < mapMinY || origin.x + w - 1 > mapMaxX || origin.y + h - 1 > mapMaxY) {
             return "That's too close to the edge of the map."
         }
+        val wall = kind.isWall
         for (other in teams.flatMap { it.buildings }) {
             if (!other.alive) continue
-            val gapX = max(other.origin.x - (origin.x + t.width), origin.x - (other.origin.x + other.width))
-            val gapY = max(other.origin.y - (origin.y + t.height), origin.y - (other.origin.y + other.height))
-            if (gapX < BUILDING_GAP && gapY < BUILDING_GAP) return "That's too close to the $other."
+            val need = when {
+                wall && other.kind.isWall -> 0
+                wall || other.kind.isWall -> 1
+                else -> BUILDING_GAP
+            }
+            val gapX = max(other.origin.x - (origin.x + w), origin.x - (other.origin.x + other.width))
+            val gapY = max(other.origin.y - (origin.y + h), origin.y - (other.origin.y + other.height))
+            if (gapX < need && gapY < need) return "That's too close to the $other."
         }
         var blocked = 0
-        for (x in 0 until t.width) for (y in 0 until t.height) {
+        for (x in 0 until w) for (y in 0 until h) {
             if (!walkable(origin.x + x, origin.y + y, origin.z)) blocked++
         }
         if (blocked > 0) return "The ground there isn't clear ($blocked blocked tiles: trees, rocks or scenery)."
@@ -389,9 +403,9 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
     }
 
     /** Puts down a building site for [team]. With [force], skips the placement checks (starting town centers). */
-    fun placeBuilding(team: Team, kind: BuildingKind, origin: Location, force: Boolean = false): Building? {
-        if (!force && placementProblem(team, kind, origin) != null) return null
-        val b = Building(this, team, kind, origin, BuildingTemplates.get(kind, team.god))
+    fun placeBuilding(team: Team, kind: BuildingKind, origin: Location, force: Boolean = false, rotation: Int = 0): Building? {
+        if (!force && placementProblem(team, kind, origin, rotation) != null) return null
+        val b = Building(this, team, kind, origin, rotation and 3)
         team.buildings += b
         // Nobody may stand inside the footprint once it is blocked.
         for (u in teams.flatMap { it.units }) {
@@ -399,6 +413,48 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         }
         b.place()
         return b
+    }
+
+    /**
+     * Lays a wall from [from] to [to]: one piece per tile, in a straight line along a row or column, or as a staircase
+     * on a slant (so it has no diagonal gaps). Tiles where a piece can't go are skipped, so a wall can run up to
+     * a building or close a gap between walls. At most [MAX_WALL_PIECES] pieces. Returns the sites, in order
+     * from [from]; the caller pays.
+     */
+    fun wallLine(from: Location, to: Location): List<Location> {
+        val out = ArrayList<Location>()
+        var x = from.x
+        var y = from.y
+        val dx = abs(to.x - x)
+        val dy = abs(to.y - y)
+        val sx = Integer.signum(to.x - x)
+        val sy = Integer.signum(to.y - y)
+        var err = dx - dy
+        out += Location.create(x, y, from.z)
+        while ((x != to.x || y != to.y) && out.size < MAX_WALL_PIECES) {
+            // Step along one axis at a time: a slanting wall becomes a staircase without corner gaps.
+            if (y == to.y || (x != to.x && 2 * err > -dy)) {
+                err -= dy
+                x += sx
+            } else {
+                err += dx
+                y += sy
+            }
+            out += Location.create(x, y, from.z)
+        }
+        return out
+    }
+
+    /** Puts down wall sites for [team] along [wallLine], where they fit. */
+    fun placeWall(team: Team, from: Location, to: Location, pay: (Cost) -> Boolean): List<Building> {
+        val kind = BuildingKind.WALL
+        val out = ArrayList<Building>()
+        for (spot in wallLine(from, to)) {
+            if (placementProblem(team, kind, spot) != null) continue
+            if (!pay(kind.cost)) break
+            placeBuilding(team, kind, spot)?.let { out += it }
+        }
+        return out
     }
 
     fun onBuildingComplete(b: Building) {
@@ -441,6 +497,55 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             if (!walkable(spot.x, spot.y, spot.z)) spot = dest
             u.order(if (attack && !u.kind.worker) RtsUnit.Order.AttackMove(spot) else RtsUnit.Order.Move(spot))
         }
+    }
+
+    /**
+     * Right-click with workers: the job depends on what is there. An animal (or [npc]) is hunted, a carcass carved,
+     * a tree or rock gathered; an own building is built if unfinished, farmed if a farm, or gets what they carry.
+     * Anything else is a plain move. Returns what the workers were set to do, for messages and tests.
+     */
+    fun workAt(workers: List<RtsUnit>, tile: Location, npc: NPC? = null): String {
+        if (workers.isEmpty()) return "nothing"
+        val team = workers.first().team
+        if (npc != null && economy.isAnimal(npc)) {
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Hunt(npc)))
+            return "hunt"
+        }
+        val carcass = economy.carcasses.filter { !it.empty && maxDist(it.location, tile) <= 1 }.minByOrNull { maxDist(it.location, tile) }
+        if (carcass != null) {
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Carve(carcass)))
+            return "carve"
+        }
+        val node = economy.nodeAt(tile.x, tile.y, tile.z)
+        if (node != null) {
+            val resource = Yields.forScenery(node.id)!!.resource
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Node(node.location, node.id, resource)))
+            return resource.displayName
+        }
+        val b = team.buildings.firstOrNull { it.alive && it.contains(tile.x, tile.y) }
+        if (b != null) return workOn(workers, b)
+        orderGroup(workers, tile, attack = false)
+        return "move"
+    }
+
+    /** Workers sent to their own building [b]: build it, farm it (one worker; the rest go home) or drop off there. */
+    fun workOn(workers: List<RtsUnit>, b: Building): String {
+        if (!b.complete) {
+            for (w in workers) w.order(RtsUnit.Order.Build(b))
+            return "build"
+        }
+        if (b.damaged) {
+            for (w in workers) w.order(RtsUnit.Order.Repair(b))
+            return "repair"
+        }
+        if (b.kind.farm) {
+            val farmer = workers.minByOrNull { b.distanceTo(it.location) }!!
+            farmer.order(RtsUnit.Order.Gather(RtsUnit.Job.Farm(b)))
+            return "farm"
+        }
+        val spot = b.perimeter(workers.first().location).firstOrNull() ?: b.centre
+        orderGroup(workers, spot, attack = false)
+        return "move"
     }
 
     // ---- messages ----
@@ -514,6 +619,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         const val START_TOWER_TRIES = 6
         const val REBUILD_TICKS = 200 // 2 minutes
         const val BUILDING_GAP = 2
+        const val MAX_WALL_PIECES = 64
         const val MAP_MARGIN = 10
         const val BASE_RADIUS = 32
         private const val REGION_VIEWER = "rts:game"
