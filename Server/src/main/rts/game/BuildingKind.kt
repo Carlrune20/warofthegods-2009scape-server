@@ -1,7 +1,7 @@
 package rts.game
 
 /**
- * The buildings of the first playable loop. Each god's buildings are real RuneScape buildings copied
+ * The team's buildings. Each god's buildings are real RuneScape buildings copied
  * from the game map (see [BuildingTemplates]): Saradomin builds like Falador, Zamorak like Varrock.
  *
  * Health is on the same scale as [UnitKind.buildingDamage]. [buildTicks] is the time for one worker;
@@ -16,6 +16,12 @@ enum class BuildingKind(
     val trains: List<UnitKind> = emptyList(),
     /** Tiles within which it shoots arrows at enemies, or 0. */
     val arrowRange: Int = 0,
+    /** Arrows per volley, each at a different enemy (the nearest first). */
+    val arrowVolley: Int = 1,
+    /** Ticks between volleys. */
+    val arrowTicks: Int = 3,
+    /** Shoots only once the team has this research. */
+    val arrowsNeed: Research? = null,
     /** Where each god's look is copied from: the south-west corner and size of the building on the real map. */
     val sources: Map<God, TemplateSource>,
 ) {
@@ -48,11 +54,30 @@ enum class BuildingKind(
             God.ZAMORAK to TemplateSource(3122, 3482, 12, 9), // Edgeville: house
         ),
     ),
-    STABLES(
-        "Stables", Cost(wood = 175, gold = 50), health = 1200, buildTicks = 50, trains = listOf(UnitKind.CAVALRY),
+    /** Trains mages. Saradomin's is the Wizards' Tower, Zamorak's the chaos temple. */
+    WIZARD_TOWER(
+        "Wizard tower", Cost(wood = 100, gold = 150), health = 1800, buildTicks = 50, trains = listOf(UnitKind.MAGE),
         sources = mapOf(
-            God.SARADOMIN to TemplateSource(2962, 3202, 10, 16), // Rimmington: house
-            God.ZAMORAK to TemplateSource(3073, 3435, 13, 14), // Barbarian Village: longhall
+            God.SARADOMIN to TemplateSource(3101, 3153, 16, 15), // Draynor: the Wizards' Tower
+            God.ZAMORAK to TemplateSource(2929, 3511, 14, 9), // Asgarnia: the chaos temple by Goblin Village
+        ),
+    ),
+    /** Trains knights and shoots volleys of arrows. */
+    FORTRESS(
+        "Fortress", Cost(wood = 300, gold = 400), health = 8000, buildTicks = 150, trains = listOf(UnitKind.KNIGHT),
+        arrowRange = 10, arrowVolley = 4, arrowTicks = 2,
+        sources = mapOf(
+            God.SARADOMIN to TemplateSource(2957, 3337, 14, 18), // Falador: the north-west keep of the White Knights' castle
+            God.ZAMORAK to TemplateSource(3020, 3503, 14, 17), // the Black Knights' (Kinshra) fortress, its main keep
+        ),
+    ),
+    /** A defensive tower. Each team starts with four round its town center; they shoot once Watch towers is researched. */
+    TOWER(
+        "Tower", Cost(wood = 50, gold = 100), health = 1800, buildTicks = 42,
+        arrowRange = 8, arrowTicks = 2, arrowsNeed = Research.WATCH_TOWERS,
+        sources = mapOf(
+            God.SARADOMIN to TemplateSource(2698, 3401, 10, 9), // Seers' Village: the sorcerer's tower
+            God.ZAMORAK to TemplateSource(2904, 3330, 10, 10), // west of Falador: the Dark Wizards' Tower
         ),
     );
 
@@ -63,6 +88,24 @@ enum class BuildingKind(
         }
 
         fun trainerOf(kind: UnitKind): BuildingKind? = values().firstOrNull { kind in it.trains }
+    }
+}
+
+/** A team-wide upgrade, researched at a finished [at] building. */
+enum class Research(val displayName: String, val cost: Cost, val ticks: Int) {
+    /** Every tower of the team starts shooting arrows. */
+    WATCH_TOWERS("Watch towers", Cost(wood = 100, gold = 100), ticks = 50);
+
+    /** A getter, not a constructor argument: [BuildingKind] refers back to [Research], so one of them must wait. */
+    val at: BuildingKind get() = when (this) {
+        WATCH_TOWERS -> BuildingKind.TOWER
+    }
+
+    companion object {
+        fun parse(text: String): Research? {
+            val t = text.uppercase().replace(' ', '_')
+            return values().firstOrNull { it.name.startsWith(t) }
+        }
     }
 }
 

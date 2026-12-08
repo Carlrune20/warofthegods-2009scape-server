@@ -26,11 +26,16 @@ import java.nio.ByteBuffer
  * | 7 rally | u16 building id, u16 x, u16 y (x = 0xFFFF clears it) |
  * | 8 stop | units |
  * | 9 lobby | nothing: asks for a [MSG_LOBBY] |
+ * | 10 research | u16 building id, u8 research ([Research] ordinal; 255 cancels the research under way there) |
  * | 10 train at several | u8 unit kind, u8 count, u16 n, n x u16 building id: [count] units spread over them, shortest queue first |
  *
  * Server -> client, opcode [SERVER_STATE] (variable short length): the first byte is the message type.
  * [MSG_STATE] is sent every [STATE_TICKS] ticks to everyone in a game, [MSG_LOBBY] when asked and when
- * the lobby changes. Kind numbers are the `ordinal`s of [UnitKind], [BuildingKind] and [God].
+ * the lobby changes. Kind numbers are the `ordinal`s of [UnitKind], [BuildingKind], [God] and [Research].
+ *
+ * A state message ends with the research table: u8 count, then for each research its cost (3 x u16), u8 the
+ * building kind it is researched at, u8 status (0 not started, 1 under way, 2 done), u8 percent done, and
+ * u16 the building researching it (0xFFFF when none).
  */
 object RtsNet {
     const val CLIENT_ORDER = 251
@@ -137,6 +142,16 @@ object RtsNet {
                 b.rally = if (x == 0xFFFF) null else loc(x, y)
             }
             8 -> for (u in units()) u.order(RtsUnit.Order.Idle)
+            10 -> {
+                val b = game.building(buf.u16())?.takeIf { it.team === team } ?: return
+                val which = buf.u8()
+                if (which == NONE) {
+                    b.cancelResearch()
+                    return
+                }
+                val research = Research.values().getOrNull(which) ?: return
+                b.startResearch(research)?.let { player.sendMessage(it) }
+            }
         }
     }
 
@@ -239,6 +254,15 @@ object RtsNet {
         }
         b.put(UnitKind.values().size)
         for (k in UnitKind.values()) putCost(b, k.cost)
+        b.put(Research.values().size)
+        for (r in Research.values()) {
+            putCost(b, r.cost)
+            b.put(r.at.ordinal)
+            val at = team?.researching(r)
+            b.put(if (team != null && r in team.researched) 2 else if (at != null) 1 else 0)
+            b.put(if (at != null) 100 - at.researchTicksLeft * 100 / r.ticks else 0)
+            b.putShort(at?.id ?: 0xFFFF)
+        }
         write(player, b)
     }
 

@@ -30,12 +30,18 @@ class Team(val index: Int, val god: God) {
     /** Game tick at which the team is defeated unless it has a town center again, or -1. */
     var noTownCenterDeadline = -1
 
+    /** Research the team has finished. */
+    val researched = HashSet<Research>()
+
     val units = ArrayList<RtsUnit>()
     val buildings = ArrayList<Building>()
 
     val coloured: String get() = "<col=${god.chatColour}>$name</col>"
 
     fun townCenters(): List<Building> = buildings.filter { it.kind == BuildingKind.TOWN_CENTER && it.alive }
+
+    /** The building where [research] is under way, or null. */
+    fun researching(research: Research): Building? = buildings.firstOrNull { it.alive && it.research == research }
 
     /** Population room: town centers and houses that are finished, up to the game's unit cap. */
     fun populationCap(unitCap: Int): Int = buildings.filter { it.alive && it.complete }.sumOf { it.kind.population }.coerceAtMost(unitCap)

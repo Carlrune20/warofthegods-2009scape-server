@@ -33,8 +33,8 @@ object RtsCommands {
         "/rts deathmatch on|off, /rts start. Or /rts quickgame [size] [seed] for Saradomin vs Zamorak straight away.",
         "Playing: /rts status, /rts build <building> (centred where you stand), /rts train <unit> [count],",
         "/rts sel all|army|workers|<unit> [radius], /rts move, /rts attack (attack-move to where you stand), /rts stop,",
-        "/rts rally, /rts surrender, /rts end. Buildings: town center, house, barracks, archery range, stables.",
-        "Units: worker, warrior, archer, cavalry. Coordinates (x y) are map tiles from the south-west corner.",
+        "/rts rally, /rts surrender, /rts end. Buildings: town center, house, barracks, archery range, wizard tower, fortress, tower.",
+        "Units: worker, warrior, archer, mage, knight. /rts research watch towers. Coordinates (x y) are map tiles from the south-west corner.",
     )
 
     private val LOBBY_CHANGES = setOf("newgame", "join", "team", "set", "deathmatch", "start", "quickgame", "quick", "end", "ai", "surrender")
@@ -61,6 +61,7 @@ object RtsCommands {
             "status" -> status(player)
             "build" -> build(player, args)
             "train" -> train(player, args)
+            "research" -> research(player, args)
             "sel", "select" -> select(player, args)
             "move" -> order(player, args, attack = false)
             "attack" -> order(player, args, attack = true)
@@ -209,7 +210,7 @@ object RtsCommands {
         val game = game()
         val team = myTeam(player, game)
         val words = args.takeWhile { it.toIntOrNull() == null }
-        val kind = BuildingKind.parse(words.joinToString(" ")) ?: return "Usage: /rts build <town center|house|barracks|archery range|stables> [x y]"
+        val kind = BuildingKind.parse(words.joinToString(" ")) ?: return "Usage: /rts build <town center|house|barracks|archery range|wizard tower|fortress|tower> [x y]"
         val centre = localOrHere(player, game, args, words.size)
         val t = BuildingTemplates.get(kind, team.god)
         val origin = Location.create(centre.x - t.width / 2, centre.y - t.height / 2, centre.z)
@@ -227,7 +228,7 @@ object RtsCommands {
     private fun train(player: Player, args: List<String>): String? {
         val game = game()
         val team = myTeam(player, game)
-        val kind = UnitKind.parse(args.firstOrNull() ?: "") ?: return "Usage: /rts train worker|warrior|archer|cavalry [count]"
+        val kind = UnitKind.parse(args.firstOrNull() ?: "") ?: return "Usage: /rts train worker|warrior|archer|mage|knight [count]"
         val count = (args.getOrNull(1)?.toIntOrNull() ?: 1).coerceIn(1, Building.MAX_QUEUE)
         val trainer = BuildingKind.trainerOf(kind) ?: return "Nothing trains ${kind.displayName.lowercase()}s."
         val buildings = team.buildings.filter { it.alive && it.complete && it.kind == trainer }
@@ -242,6 +243,18 @@ object RtsCommands {
         }
         if (queued == 0) return problem
         player.sendMessage("Queued $queued ${kind.displayName.lowercase()}${if (queued == 1) "" else "s"}." + (problem?.let { " $it" } ?: ""))
+        return null
+    }
+
+    private fun research(player: Player, args: List<String>): String? {
+        val game = game()
+        val team = myTeam(player, game)
+        val research = Research.parse(args.joinToString(" ")) ?: return "Usage: /rts research <${Research.values().joinToString("|") { it.displayName.lowercase() }}>"
+        val at = team.buildings.filter { it.alive && it.complete && it.kind == research.at }
+        if (at.isEmpty()) return "You need a finished ${research.at.displayName.lowercase()} to research ${research.displayName}."
+        val b = at.firstOrNull { it.research == null && it.training == null } ?: at.first()
+        b.startResearch(research)?.let { return it }
+        player.sendMessage("Researching ${research.displayName} (${research.ticks * 3 / 5} seconds).")
         return null
     }
 
