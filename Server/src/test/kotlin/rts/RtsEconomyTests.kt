@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 import org.rs09.consts.Items
 import rts.game.AgeStep
 import rts.game.BuildingKind
-import rts.game.BuildingTemplates
+import rts.game.BuildingLooks
 import rts.game.Carcass
 import rts.game.Economy
 import rts.game.Resource
@@ -166,12 +166,12 @@ class RtsEconomyTests {
     }
 
     private fun findSpot(game: RtsGame, team: Team, kind: BuildingKind, near: Location, ignoreAge: Boolean = false): Location {
-        val t = BuildingTemplates.get(kind, team.god)
+        val (tw, th) = BuildingLooks.size(kind)
         val age = team.age
         if (ignoreAge) team.age = 9
         try {
             for (r in 4..60) for (dx in -r..r) for (dy in listOf(-r, r)) {
-                val o = near.transform(dx - t.width / 2, dy - t.height / 2, 0)
+                val o = near.transform(dx - tw / 2, dy - th / 2, 0)
                 if (game.placementProblem(team, kind, o) == null) return o
             }
         } finally {

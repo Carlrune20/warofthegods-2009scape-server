@@ -4,7 +4,8 @@ import TestUtils
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import rts.game.BuildingKind
-import rts.game.BuildingTemplates
+import rts.game.BuildingLooks
+import rts.game.Designs
 import rts.game.God
 import rts.game.RtsGame
 import rts.game.RtsGames
@@ -18,13 +19,78 @@ class RtsGameTests {
         init { TestUtils.preTestSetup() }
     }
 
-    @Test fun everyBuildingHasALook() {
-        for (kind in BuildingKind.values()) for (god in God.values()) {
-            val t = BuildingTemplates.get(kind, god)
-            println("$kind $god: ${t.width}x${t.height}, ${t.parts.size} objects (${t.parts.groupingBy { it.stage }.eachCount()})")
-            Assertions.assertTrue(t.parts.count { it.stage == 0 } >= 8, "$kind for $god has too few walls")
+    @Test fun everyBuildingHasALookInEveryAge() {
+        for (kind in BuildingKind.values()) for (god in God.values()) for (age in 1..Designs.AGES) {
+            val look = BuildingLooks.finished(kind, god, age)
+            println("$kind $god age $age: ${look.width}x${look.height}, ${look.parts.size} objects (${look.parts.groupingBy { it.role }.eachCount()})")
+            Assertions.assertEquals(BuildingLooks.size(kind), look.width to look.height, "every look of $kind shares one footprint")
+            if (kind.isWall || !Designs.designed(kind)) continue
+            Assertions.assertTrue(look.parts.count { it.role == BuildingLooks.Role.WALL } >= 8, "$kind for $god in age $age has too few walls")
+            Assertions.assertTrue(look.parts.any { it.role == BuildingLooks.Role.ROOF }, "$kind for $god in age $age has no roof")
         }
     }
+
+    @Test fun looksHaveStagesDamageAndRuins() {
+        val kind = BuildingKind.TOWN_CENTER
+        val god = God.SARADOMIN
+        fun parts(s: BuildingLooks.State) = BuildingLooks.parts(kind, god, 1, 0, s)
+        val finished = parts(BuildingLooks.State.FINISHED)
+        val stages = (1..3).map { parts(BuildingLooks.State(it, 0)) }
+        val damage = (1..3).map { parts(BuildingLooks.State(0, it)) }
+        val roofs = { l: List<BuildingLooks.LookPart> -> l.count { it.role == BuildingLooks.Role.ROOF } }
+        val walls = { l: List<BuildingLooks.LookPart> -> l.count { it.role == BuildingLooks.Role.WALL } }
+        Assertions.assertTrue(stages.all { s -> s.any { it.role == BuildingLooks.Role.SCAFFOLD } }, "every stage has scaffolds")
+        Assertions.assertTrue(walls(stages[0]) < walls(stages[1]) && walls(stages[1]) < walls(stages[2]), "walls go up stage by stage")
+        Assertions.assertTrue(stages.all { roofs(it) == 0 }, "no roof before it's finished")
+        Assertions.assertTrue(roofs(finished) > roofs(damage[0]) && roofs(damage[0]) > roofs(damage[1]) && roofs(damage[1]) >= roofs(damage[2]), "the roof goes first")
+        Assertions.assertEquals(0, damage[0].count { it.role == BuildingLooks.Role.FIRE }, "no fire above half health")
+        Assertions.assertTrue(damage[2].count { it.role == BuildingLooks.Role.FIRE } > damage[1].count { it.role == BuildingLooks.Role.FIRE }, "more fire the lower it gets")
+        val ruin = parts(BuildingLooks.State(0, 0, ruin = true))
+        Assertions.assertTrue(ruin.any { it.role == BuildingLooks.Role.RUBBLE } && walls(ruin) < walls(finished))
+    }
+
+    @Test fun lookTurnsWithTheBuilding() {
+        val kind = BuildingKind.BARRACKS
+        val (w, h) = BuildingLooks.size(kind)
+        Assertions.assertEquals(h to w, BuildingLooks.size(kind, 1))
+        for (rot in 0..3) {
+            val parts = BuildingLooks.parts(kind, God.ZAMORAK, 2, rot, BuildingLooks.State.FINISHED)
+            val (rw, rh) = BuildingLooks.size(kind, rot)
+            Assertions.assertTrue(parts.all { it.dx in 0 until rw && it.dy in 0 until rh }, "rotation $rot stays in its footprint")
+        }
+        // Four quarter turns are a whole turn.
+        val base = BuildingLooks.finished(kind, God.ZAMORAK, 2)
+        val once = BuildingLooks.rotate(base.parts, base.width, base.height, 1)
+        val back = BuildingLooks.rotate(once, base.height, base.width, 3)
+        Assertions.assertEquals(base.parts.toSet(), back.toSet())
+    }
+
+    @Test fun damagedBuildingIsRepairedAndChangesLook() {
+        val game = newGame(seed = 15, ai = false)
+        val team = game.teams[0]
+        val tc = team.townCenters().first()
+        tc.damage(tc.maxHealth * 8 / 10, null)
+        Assertions.assertEquals(3, tc.lookState.damage, "below a quarter health it shows damage 3")
+        for (w in team.units.filter { it.kind.worker }) w.order(RtsUnit.Order.Repair(tc))
+        TestUtils.advanceTicks(60, false)
+        Assertions.assertTrue(tc.lookState.damage < 3, "repairs mend the look (health ${tc.health}/${tc.maxHealth})")
+        RtsGames.end()
+    }
+
+    @Test fun wallLineIsAStaircaseWithoutGaps() {
+        val game = newGame(seed = 16, ai = false)
+        val a = core.game.world.map.Location.create(100, 100, 0)
+        for (to in listOf(a.transform(10, 0, 0), a.transform(0, -7, 0), a.transform(6, 9, 0), a.transform(-8, -3, 0))) {
+            val line = game.wallLine(a, to)
+            Assertions.assertEquals(to, line.last())
+            for (i in 1 until line.size) {
+                val d = kotlin.math.abs(line[i].x - line[i - 1].x) + kotlin.math.abs(line[i].y - line[i - 1].y)
+                Assertions.assertEquals(1, d, "each piece touches the last along an edge: $line")
+            }
+        }
+        RtsGames.end()
+    }
+
 
     @Test fun twoUnitsFightToTheDeath() {
         val game = newGame(seed = 11, ai = false)
@@ -81,6 +147,7 @@ class RtsGameTests {
 
     @Test fun fortressAndWizardTowerTrain() {
         val game = newGame(seed = 17, ai = false)
+        game.settings.deathmatch = true // about training, not prices
         for (team in game.teams) {
             val tc = team.townCenters().first()
             for ((kind, unit) in listOf(BuildingKind.FORTRESS to UnitKind.KNIGHT, BuildingKind.WIZARD_TOWER to UnitKind.MAGE)) {
@@ -139,6 +206,9 @@ class RtsGameTests {
         enemy.order(RtsUnit.Order.Move(enemy.location))
         TestUtils.advanceTicks(10, false)
         Assertions.assertTrue(enemy.npc.skills.lifepoints < UnitKind.WARRIOR.health, "the tower should have shot the warrior")
+        RtsGames.end()
+    }
+
     @Test fun trainingAtSeveralBuildingsSpreadsByShortestQueue() {
         val game = newGame(seed = 15, ai = false)
         game.settings.deathmatch = false
@@ -191,9 +261,9 @@ class RtsGameTests {
     }
 
     private fun findSpot(game: RtsGame, team: rts.game.Team, kind: BuildingKind, near: core.game.world.map.Location): core.game.world.map.Location {
-        val t = BuildingTemplates.get(kind, team.god)
+        val (tw, th) = BuildingLooks.size(kind)
         for (r in 10..70) for (dx in -r..r) for (dy in listOf(-r, r)) {
-            val o = near.transform(dx - t.width / 2, dy - t.height / 2, 0)
+            val o = near.transform(dx - tw / 2, dy - th / 2, 0)
             if (game.placementProblem(team, kind, o) == null) return o
         }
         error("no spot for $kind")

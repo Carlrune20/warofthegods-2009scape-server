@@ -164,6 +164,33 @@ How it works (`Server/src/main/rts/game/`):
 - `RtsGames` holds the lobby settings and the one running game; `RtsAi` is the computer opponent.
 - Tests: `Server/src/test/kotlin/rts/RtsGameTests.kt` plays fights, a build-and-train and a whole AI-vs-AI game.
 
+## Building looks, damage, repair and walls
+
+Each building has a fixed footprint (town center 20x18, house 9x9, barracks 15x14, archery range 15x13, wall 1x1)
+and a look per god and age, modelled on the mod's town hall schematics: Saradomin goes thatch and wood (Age I),
+timber (Age II), white stone (Age III); Zamorak goes dark wood and grey stone. Looks are composed in
+`BuildingDesigns.kt` from cache buildings (`TemplateSource` rectangles) plus a fenced yard, lit torch posts, a
+campfire, woodpiles, barrels, training dummies and targets. The wizard tower, fortress, tower, storehouse and farm
+have no composed design yet: they show their copied RuneScape building (`BuildingKind.sources`) in every age.
+`BuildingLooks.kt` turns a finished look into states:
+
+- **Build stages** (under 34%, 67%, 100% progress): scaffolding and material piles, then walls rising, then the roof.
+- **Damage** under 75%, 50% and 25% health: roof pieces fall in, rubble spreads and fires start on the roof and in the
+  yard (more as health drops). At 0 health the building collapses into a ruin for a minute.
+- **Age**: a building switches look when its team's age (`Team.age`) changes.
+- **Rotation**: R while placing in the client turns the building a quarter clockwise (the footprint turns too).
+
+Workers repair (right-click your own damaged building): free, three times slower than building, and they go on to the
+next damaged building nearby. The computer repairs with two idle workers per damaged building. **Walls** are placed
+point to point (two clicks); the line is a staircase without corner gaps, up to 64 pieces, paid per piece.
+
+Roofs and upper floors: the 530 client only applies dynamic scenery packets on the player's own floor, so anything on
+z>0 never showed. `UpperLocs` now sends those pieces with RTS message 4 (`u8 plane, u16 x, u16 y, u16 id (0xFFFF
+removes), u8 type, u8 rot` per entry) and the client applies them on any floor.
+
+`/rts looks <building>|all [god] [age] [state]` builds looks next to you for checking (`/rts looks clear` removes
+them, `/rts looks cam ...` points the camera); `/rts setage <1-3>` sets your team's age for testing.
+
 ## Running locally
 
 1. `cd Server && ./mvnw -DskipTests package`, then `java -jar target/server-1.0.0-jar-with-dependencies.jar`

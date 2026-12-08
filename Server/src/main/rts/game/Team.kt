@@ -22,7 +22,7 @@ class Team(val index: Int, val god: God) {
     var gold = 100
     var favor = 0
 
-    /** The team's age: 1 is Age I. Advancing happens at a town center ([Building.startAgeUp]). */
+    /** The team's age: 1 is Age I. Advancing happens at a town center ([Building.startAgeUp]); every building's look follows it ([BuildingLooks]). */
     var age = 1
 
     /** The town center the team started on. */

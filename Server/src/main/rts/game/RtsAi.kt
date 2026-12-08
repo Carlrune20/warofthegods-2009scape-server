@@ -36,8 +36,8 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
             return
         }
 
-        // Advance to Age II once there's food to spare.
-        if (team.age == 1 && game.tick >= AGE_UP_TICK) tc.startAgeUp()
+        // Advance to the next age once there's food to spare.
+        if (game.tick >= AGE_UP_TICK) tc.startAgeUp()
 
         // Buildings: follow the build order (skipping what needs a later age), then add houses when housing runs short.
         val idleWorkers = workers.filter { it.order is RtsUnit.Order.Idle }
@@ -75,11 +75,36 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
                 ?.startResearch(Research.WATCH_TOWERS)
         }
 
+        // Repairs: two workers (idle, or gathering but not farming) per damaged building, at most six at once, and
+        // not while enemies are close.
+        val repairing = workers.count { it.order is RtsUnit.Order.Repair }
+        if (repairing < MAX_REPAIRERS) {
+            val spare = workers.filter {
+                val o = it.order
+                o is RtsUnit.Order.Idle || o is RtsUnit.Order.Gather && o.job !is RtsUnit.Job.Farm
+            }.toMutableList()
+            for (b in team.buildings.filter { it.damaged }) {
+                if (spare.isEmpty() || workers.count { it.order is RtsUnit.Order.Repair } >= MAX_REPAIRERS) break
+                if (game.nearestEnemy(team, b.centre, b.width / 2 + DEFEND_RADIUS) != null) continue
+                val already = workers.count { (it.order as? RtsUnit.Order.Repair)?.building === b }
+                repeat(2 - already) {
+                    val w = spare.minByOrNull { b.distanceTo(it.location) } ?: return@repeat
+                    spare.remove(w)
+                    w.order(RtsUnit.Order.Repair(b))
+                }
+            }
+        }
+
         // Everyone else gathers.
         for (w in workers.filter { it.order is RtsUnit.Order.Idle }) gather(w, workers)
 
-        // Training: keep two in every military queue.
-        for (b in team.buildings) {
+        // Training: keep two in every military queue, except while saving food for the next age (every unit costs
+        // food, and farms only come with Age II), unless the base is under attack.
+        val nextAge = AgeStep.after(team.age)
+        val saving = nextAge != null && game.tick >= AGE_UP_TICK && team.buildings.none { it.alive && it.ageUp != null } &&
+            !team.canAfford(nextAge.cost, game.settings.deathmatch) &&
+            team.buildings.none { it.alive && game.nearestEnemy(team, it.centre, it.width / 2 + DEFEND_RADIUS) != null }
+        if (!saving) for (b in team.buildings) {
             if (!b.alive || !b.complete || b.kind == BuildingKind.TOWN_CENTER) continue
             val kind = b.kind.trains.firstOrNull() ?: continue
             if (b.queue.size < 2) b.enqueue(kind)
@@ -155,13 +180,13 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
     private fun tryBuild(kind: BuildingKind, near: Location, workers: List<RtsUnit>): Boolean {
         if (workers.isEmpty()) return false
         if (!team.canAfford(kind.cost, game.settings.deathmatch)) return false
-        val t = BuildingTemplates.get(kind, team.god)
+        val (tw, th) = BuildingLooks.size(kind)
         for (r in 10..60 step 3) {
             for (step in 0 until 16) {
                 val a = Math.PI * 2 * step / 16 + r
                 val cx = near.x + (Math.cos(a) * r).toInt()
                 val cy = near.y + (Math.sin(a) * r).toInt()
-                val origin = Location.create(cx - t.width / 2, cy - t.height / 2, near.z)
+                val origin = Location.create(cx - tw / 2, cy - th / 2, near.z)
                 if (game.placementProblem(team, kind, origin) != null) continue
                 if (!team.pay(kind.cost, game.settings.deathmatch)) return false
                 val b = game.placeBuilding(team, kind, origin) ?: return false
@@ -186,5 +211,6 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
         const val FIRST_ATTACK_TICK = 300
         const val MAX_WAVE = 20
         const val DEFEND_RADIUS = 14
+        const val MAX_REPAIRERS = 6
     }
 }
