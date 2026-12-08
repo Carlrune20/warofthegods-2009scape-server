@@ -215,6 +215,7 @@ class Building(
         training = null
         val spot = perimeter(rally ?: game.enemyDirection(team, centre)).firstOrNull() ?: perimeter(ring = 2).firstOrNull() ?: return
         val unit = game.spawnUnit(team, kind, spot)
+        unit.from = id
         rally?.let { unit.order(RtsUnit.Order.Move(it)) }
     }
 
