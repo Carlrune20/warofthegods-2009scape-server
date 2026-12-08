@@ -73,7 +73,8 @@ class RtsGameTests {
             ticks += 100
             if (ticks % 1000 == 0) {
                 println("tick $ticks: " + game.teams.joinToString(" | ") { t ->
-                    "${t.name} ${t.units.count { it.alive }} units, " + t.buildings.filter { it.alive }.joinToString { "${it.kind.name.lowercase()} ${it.health}/${it.maxHealth}" }
+                    "${t.name} age ${t.age} ${t.food}F ${t.wood}W ${t.gold}G, ${t.units.count { it.alive }} units (" +
+                        t.units.filter { it.alive }.groupingBy { u -> (u.order as? RtsUnit.Order.Gather)?.job?.let { j -> j::class.simpleName } ?: u.order::class.simpleName ?: "?" }.eachCount() + "), " + t.buildings.filter { it.alive }.joinToString { "${it.kind.name.lowercase()} ${it.health}/${it.maxHealth}" }
                 })
             }
         }

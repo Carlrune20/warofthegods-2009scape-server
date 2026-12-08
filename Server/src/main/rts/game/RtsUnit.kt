@@ -39,6 +39,30 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         data class AttackMove(val dest: Location) : Order()
         data class Attack(val target: Target) : Order()
         data class Build(val building: Building) : Order()
+        /** Workers: gather from [job] and carry it to the nearest town center or storehouse, over and over. */
+        data class Gather(val job: Job) : Order()
+    }
+
+    /** A worker's gathering job. */
+    sealed class Job {
+        abstract val resource: Resource
+
+        /** A tree or rock, found again by its spot and object id (it is gone once empty). */
+        data class Node(val location: Location, val id: Int, override val resource: Resource) : Job()
+
+        /** Kill the animal, then carve its carcass. */
+        data class Hunt(val animal: NPC) : Job() {
+            override val resource: Resource get() = Resource.FOOD
+        }
+
+        data class Carve(val carcass: Carcass) : Job() {
+            override val resource: Resource get() = Resource.FOOD
+        }
+
+        /** Work a farm: food goes straight to the team. */
+        data class Farm(val farm: Building) : Job() {
+            override val resource: Resource get() = Resource.FOOD
+        }
     }
 
     /** Something a unit can attack. */
@@ -70,6 +94,20 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     private var lastAttacker: Entity? = null
     private var lastAttackedTick = -100
 
+    /** What a worker carries back to a drop-off, and how much of it. */
+    var carrying: Resource? = null
+        private set
+    var carried = 0
+        private set
+
+    /** Walking to drop off what it carries. */
+    private var returning = false
+    private var nextGatherTick = 0
+    /** Last tick the job made progress; a job that makes none for [STALL_TICKS] (unreachable) is given up. */
+    private var lastProgressTick = 0
+    /** A tree, rock or animal this worker gave up on, so it doesn't pick it again straight away. */
+    private var avoid: Any? = null
+
     val alive: Boolean get() = npc.isActive && !DeathTask.isDead(npc)
     val location: Location get() = npc.location
 
@@ -85,6 +123,14 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     }
 
     fun order(newOrder: Order) {
+        val old = order
+        if (old is Order.Gather && old.job is Job.Farm && old.job.farm.farmer === this) old.job.farm.farmer = null
+        if (newOrder is Order.Gather) {
+            // Switching to another resource drops what it was carrying.
+            if (carrying != null && carrying != newOrder.job.resource) { carrying = null; carried = 0 }
+            returning = carried >= CARRY
+            lastProgressTick = game.tick
+        }
         order = newOrder
         engaged = (newOrder as? Order.Attack)?.target
         pathDest = null
@@ -123,6 +169,14 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     fun canStandAt(spot: Location): Boolean {
         val o = order
         if (kind.worker && o is Order.Build) return o.building.distanceTo(spot) <= 1
+        if (kind.worker && o is Order.Gather && !returning) {
+            return when (val job = o.job) {
+                is Job.Node -> game.economy.nodeAt(job.location, job.id)?.let { footprintDistance(spot, it.location, it.sizeX, it.sizeY) == 1 } ?: true
+                is Job.Farm -> job.farm.distanceTo(spot) == 1
+                is Job.Carve -> RtsGame.maxDist(spot, job.carcass.location) <= 1
+                is Job.Hunt -> true
+            }
+        }
         val target = engaged
         if (target != null && target.valid) {
             val d = when (target) {
@@ -173,7 +227,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
                     moveTowards(o.dest)
                 }
             }
-            is Order.Build -> order(Order.Idle) // only workers build
+            is Order.Build, is Order.Gather -> order(Order.Idle) // only workers build and gather
             Order.Idle -> tickIdle()
         }
     }
@@ -198,6 +252,10 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         when (o) {
             is Order.Build -> {
                 val b = o.building
+                if (b.alive && b.complete && b.kind.farm && (b.farmer == null || !b.farmer!!.alive)) {
+                    order(Order.Gather(Job.Farm(b)))
+                    return
+                }
                 if (!b.alive || b.complete) {
                     // Help with the next unfinished site nearby, if any.
                     val next = game.unfinishedNear(team, location, 12)
@@ -221,7 +279,198 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
                 val dest = if (o is Order.Move) o.dest else (o as Order.AttackMove).dest
                 if (arrived(dest)) order(Order.Idle) else moveTowards(dest)
             }
+            is Order.Gather -> tickGather(o.job)
             else -> {}
+        }
+    }
+
+    // ---- gathering ----
+
+    private fun tickGather(job: Job) {
+        if (returning || carried >= CARRY) {
+            returning = true
+            dropOff(job)
+            lastProgressTick = game.tick
+            return
+        }
+        if (game.tick - lastProgressTick > STALL_TICKS) {
+            avoid = when (job) {
+                is Job.Node -> job.location
+                is Job.Hunt -> job.animal
+                is Job.Carve -> job.carcass
+                is Job.Farm -> null
+            }
+            nextJob(job)
+            return
+        }
+        when (job) {
+            is Job.Node -> {
+                val node = game.economy.nodeAt(job.location, job.id)
+                if (node == null) {
+                    nextJob(job)
+                    return
+                }
+                val d = footprintDistance(location, node.location, node.sizeX, node.sizeY)
+                if (d != 1) {
+                    if (d == 0 && sidestep == null) {
+                        // Standing inside a big tree's footprint can't happen, but a sidestep could leave us on a corner.
+                        npc.walkingQueue.reset()
+                    }
+                    val spot = ring(node.location, node.sizeX, node.sizeY, location).firstOrNull()
+                    if (spot == null) { order(Order.Idle); return }
+                    moveTowards(spot)
+                    return
+                }
+                if (sidestep == null) npc.walkingQueue.reset()
+                npc.faceLocation(node.location.transform(node.sizeX / 2, node.sizeY / 2, 0))
+                if (game.tick >= nextGatherTick) {
+                    nextGatherTick = game.tick + GATHER_TICKS
+                    npc.animate(if (job.resource == Resource.WOOD) CHOP_ANIMATION else MINE_ANIMATION)
+                    carry(job.resource, game.economy.take(node, minOf(GATHER_AMOUNT, CARRY - carried)))
+                }
+            }
+            is Job.Hunt -> {
+                val animal = job.animal
+                val carcass = game.economy.carcassOf(animal)
+                if (carcass != null) {
+                    order(Order.Gather(Job.Carve(carcass)))
+                    return
+                }
+                if (!animal.isActive) {
+                    nextJob(job)
+                    return
+                }
+                if (DeathTask.isDead(animal)) {
+                    lastProgressTick = game.tick
+                    if (sidestep == null) npc.walkingQueue.reset()
+                    return // it is falling: carve once it's down
+                }
+                val dist = edgeDistance(npc, animal)
+                if (dist <= 1) {
+                    if (sidestep == null) npc.walkingQueue.reset()
+                    npc.face(animal)
+                    if (game.tick >= nextAttackTick) {
+                        lastProgressTick = game.tick
+                        nextAttackTick = game.tick + HUNT_TICKS
+                        npc.animate(HUNT_ANIMATION)
+                        animal.impactHandler.manualHit(npc, HUNT_DAMAGE, HitsplatType.NORMAL)
+                    }
+                } else {
+                    moveTowards(animal.location, repathEvery = 2)
+                }
+            }
+            is Job.Carve -> {
+                val c = job.carcass
+                if (c.empty) {
+                    nextJob(job)
+                    return
+                }
+                if (RtsGame.maxDist(location, c.location) > 1) {
+                    moveTowards(c.location)
+                    return
+                }
+                if (sidestep == null) npc.walkingQueue.reset()
+                npc.faceLocation(c.location)
+                if (game.tick >= nextGatherTick) {
+                    nextGatherTick = game.tick + GATHER_TICKS
+                    npc.animate(CARVE_ANIMATION)
+                    carry(Resource.FOOD, game.economy.takeFood(c, minOf(CARVE_AMOUNT, CARRY - carried)))
+                }
+            }
+            is Job.Farm -> {
+                val farm = job.farm
+                if (!farm.alive) {
+                    order(Order.Idle)
+                    return
+                }
+                if (farm.farmer != null && farm.farmer !== this && farm.farmer!!.alive && farm.farmer!!.order == order) {
+                    // Someone already works it: look for a free farm nearby.
+                    val free = team.buildings.firstOrNull { it.alive && it.complete && it.kind.farm && (it.farmer == null || !it.farmer!!.alive) && it.distanceTo(location) <= 20 }
+                    order(if (free != null) Order.Gather(Job.Farm(free)) else Order.Idle)
+                    return
+                }
+                farm.farmer = this
+                if (!farm.complete) {
+                    order(Order.Build(farm))
+                    return
+                }
+                if (farm.distanceTo(npc) != 1) {
+                    val spot = farm.perimeter(location).firstOrNull() ?: return
+                    moveTowards(spot)
+                    return
+                }
+                if (sidestep == null) npc.walkingQueue.reset()
+                npc.faceLocation(farm.centre)
+                if (game.tick >= nextGatherTick) {
+                    nextGatherTick = game.tick + FARM_TICKS
+                    lastProgressTick = game.tick
+                    npc.animate(FARM_ANIMATION)
+                    team.add(Resource.FOOD, FARM_AMOUNT)
+                }
+            }
+        }
+    }
+
+    private fun carry(resource: Resource, amount: Int) {
+        if (amount <= 0) return
+        if (carrying != resource) { carrying = resource; carried = 0 }
+        carried += amount
+        lastProgressTick = game.tick
+        if (carried >= CARRY) returning = true
+    }
+
+    /** Walks to the nearest drop-off and empties its hands there, then goes back to [job]. */
+    private fun dropOff(job: Job) {
+        val target = when (job) {
+            is Job.Node -> job.location
+            is Job.Carve -> job.carcass.location
+            is Job.Hunt -> job.animal.location
+            is Job.Farm -> job.farm.centre
+        }
+        val store = team.buildings.filter { it.alive && it.complete && it.kind.dropOff }
+            .minByOrNull { it.distanceTo(location) + it.distanceTo(target) }
+        if (store == null) {
+            // Nowhere to take it: wait with full hands until there is.
+            if (sidestep == null) npc.walkingQueue.reset()
+            return
+        }
+        if (store.distanceTo(npc) <= 1) {
+            carrying?.let { team.add(it, carried) }
+            carrying = null
+            carried = 0
+            returning = false
+            npc.faceLocation(store.centre)
+            return
+        }
+        val spot = store.perimeter(location).firstOrNull() ?: return
+        moveTowards(spot)
+    }
+
+    /** The job it was doing ran out: move on to the nearest of the same kind, else take home what it has. */
+    private fun nextJob(old: Job) {
+        val from = when (old) {
+            is Job.Node -> old.location
+            is Job.Carve -> old.carcass.location
+            is Job.Hunt -> old.animal.location
+            is Job.Farm -> location
+        }
+        val next: Job? = when (old) {
+            is Job.Node -> game.economy.nearestNode(old.resource, from, NEXT_JOB_RADIUS) { it.location != avoid }?.let { Job.Node(it.location, it.id, old.resource) }
+            is Job.Hunt, is Job.Carve -> when (val f = game.economy.nearestFood(from, NEXT_JOB_RADIUS) { it !== avoid }) {
+                is Carcass -> Job.Carve(f)
+                is NPC -> Job.Hunt(f)
+                else -> null
+            }
+            is Job.Farm -> null
+        }
+        if (next != null) {
+            order(Order.Gather(next))
+        } else if (carried > 0) {
+            returning = true
+            dropOff(old)
+            if (!returning) order(Order.Idle)
+        } else {
+            order(Order.Idle)
         }
     }
 
@@ -372,6 +621,45 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         const val LEASH = 12
         const val LEG = 40
         val BUILD_ANIMATION = Animation(898)
+        val CHOP_ANIMATION = Animation(879)
+        val MINE_ANIMATION = Animation(625)
+        val HUNT_ANIMATION = Animation(422)
+        val CARVE_ANIMATION = Animation(827)
+        val FARM_ANIMATION = Animation(2273)
+
+        /** A worker carries this much before it walks to a drop-off. */
+        const val CARRY = 20
+        /** Every [GATHER_TICKS] a worker chops or mines [GATHER_AMOUNT], or carves [CARVE_AMOUNT] (4 or 6 every 3 s). */
+        const val GATHER_TICKS = 5
+        const val GATHER_AMOUNT = 4
+        const val CARVE_AMOUNT = 6
+        /** A farm worker adds [FARM_AMOUNT] food every [FARM_TICKS] (5 every 5 s), for ever. */
+        const val FARM_TICKS = 8
+        const val FARM_AMOUNT = 5
+        const val HUNT_TICKS = 4
+        const val HUNT_DAMAGE = 3
+        /** How far a worker looks for the next tree, rock or animal when its own runs out. */
+        const val NEXT_JOB_RADIUS = 15
+        /** Ticks without progress after which a worker gives up on its tree, rock or animal (it can't reach it). */
+        const val STALL_TICKS = 60
+
+        /** Distance from [at] to a [sx] x [sy] footprint at [origin] (0 inside). */
+        fun footprintDistance(at: Location, origin: Location, sx: Int, sy: Int): Int {
+            val dx = max(0, max(origin.x - at.x, at.x - (origin.x + sx - 1)))
+            val dy = max(0, max(origin.y - at.y, at.y - (origin.y + sy - 1)))
+            return max(dx, dy)
+        }
+
+        /** Walkable tiles just round a footprint, nearest to [towards] first. */
+        fun ring(origin: Location, sx: Int, sy: Int, towards: Location): List<Location> {
+            val out = ArrayList<Location>()
+            for (x in origin.x - 1..origin.x + sx) for (y in origin.y - 1..origin.y + sy) {
+                if (x in origin.x until origin.x + sx && y in origin.y until origin.y + sy) continue
+                if (RtsGame.walkable(x, y, origin.z)) out += Location.create(x, y, origin.z)
+            }
+            out.sortBy { abs(it.x - towards.x) + abs(it.y - towards.y) }
+            return out
+        }
 
         /** Distance between the nearest tiles of two entities (for NPCs bigger than one tile). */
         fun edgeDistance(a: Entity, b: Entity): Int = edgeDistance(a.location, a.size(), b.location, b.size())

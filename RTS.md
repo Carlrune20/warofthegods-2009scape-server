@@ -72,14 +72,16 @@ on a generated forest map (256x256 by default). Workers build, buildings train u
 team that loses its last town center has 2 minutes to raise a new one (at once if it has no workers left). The last
 team standing wins. A team nobody joins is played by the computer, so one person can play the whole loop.
 
-There is no gathering yet, so games start in **deathmatch** (everything is free); `/rts deathmatch off` makes things
-cost food, wood and gold from the starting 200/200/100. Until the client's team menu (B) and RTS orders exist, the
-game is set up and played with `/rts` commands (`/rts help` lists them):
+Games start with 200 food, 200 wood and 100 gold, and everything costs resources (`/rts deathmatch on` makes
+everything free for testing). Until the client's team menu (B) and RTS orders exist, the game can also be set up and
+played with `/rts` commands (`/rts help` lists them):
 
 - `/rts quickgame [size] [seed]`: Saradomin vs Zamorak straight away. Or `/rts newgame`, `/rts join <team>`,
   `/rts team add|remove|god|ai ...`, `/rts set size|seed|cap <n>`, then `/rts start`. `/rts end` ends the game.
-- `/rts build <town center|house|barracks|archery range|stables>` puts a site centred where you stand; selected
-  workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|cavalry> [count]`.
+- `/rts build <town center|house|barracks|archery range|stables|storehouse|farm>` puts a site centred where you stand;
+  selected workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|cavalry> [count]`.
+- `/rts gather` sends the selected workers (or every idle one) to the tree, rock or animal nearest to you, or to the
+  spot you stand on. `/rts age` advances your team to the next age at your town center.
 - `/rts sel all|army|workers|<unit> [radius]`, then `/rts move` or `/rts attack` (attack-move) to where you stand,
   or to `x y` map tiles. `/rts stop`, `/rts rally`, `/rts status`, `/rts surrender`.
 
@@ -95,6 +97,41 @@ landscape files): Saradomin builds like Falador, Zamorak like Varrock (`rts.game
 rectangles). A site rises in order, walls first and the roof last, and a badly damaged building loses its roof. The
 town center shoots arrows at enemies within 8 tiles. Population: the town center houses 10, each house 5, up to the
 unit cap (100).
+
+### Economy: wood, gold and food
+
+- **Workers** gather by right-click in the RTS view (client order 10): an animal is hunted and then carved, a tree is
+  chopped, a rock mined, a farm worked, an unfinished site built. They carry **20** at a time to the nearest town
+  center or **storehouse** (100 wood), chop or mine 4 every 5 ticks and carve 6 every 5 ticks. When their tree, rock
+  or animal runs out they move to the nearest one of the same kind within 15 tiles; one they can't reach for 60
+  ticks is given up.
+- **Trees and rocks hold a fixed amount and are gone for good** once empty: no stump, no regrowth (`rts.game.Economy`).
+  A normal tree holds 150 wood. Players draw from the same pool with the stock Woodcutting and Mining skills: a
+  normal tree gives **5 logs** to a player, and each log sells for **30 wood** at the **sell chest** that stands by every
+  finished town center and storehouse ("Open" sells everything, or use one item on it). Better trees and rocks hold
+  more and give a fixed number of more valuable logs or ores, so logs x value is always what a worker gets
+  (`rts.game.Yields`):
+
+  | Tree | Logs x wood | Rock | Ores x gold |
+  |---|---|---|---|
+  | Normal, dead | 5 x 30 = 150 | Clay | 5 x 20 = 100 |
+  | Oak | 6 x 50 = 300 | Copper, tin | 5 x 30 = 150 |
+  | Willow | 6 x 70 = 420 | Coal | 5 x 50 = 250 |
+  | Teak | 6 x 80 = 480 | Iron | 5 x 60 = 300 |
+  | Maple | 5 x 120 = 600 | Silver | 5 x 70 = 350 |
+  | Mahogany | 5 x 150 = 750 | Gold | 6 x 100 = 600 |
+  | Yew | 5 x 200 = 1000 | Mithril | 6 x 120 = 720 |
+  | Magic | 4 x 400 = 1600 | Adamantite, runite | 6 x 150 = 900, 6 x 200 = 1200 |
+
+  The generated forest has normal trees, oaks, dead trees and mines of copper, tin, iron, coal, clay, gold and mithril.
+- **Animals** graze by every town center (8 chickens, 6 cows) and roam the map in herds of chickens, rams and cows,
+  one herd per two regions. They don't respawn. A dead animal (killed by a worker or a player) leaves a carcass:
+  chicken 100 food, ram 200, cow 300.
+- **Ages:** the town center advances the team (client button, `/rts age`): Age II costs 400 food and takes 100 ticks,
+  Age III 800 food and 500 gold, 125 ticks. Training waits meanwhile; cancelling or losing the town center refunds it.
+- **Farm** (Age II, 75 wood): one worker works it for 5 food every 8 ticks, for ever. The worker that finishes
+  building it stays on it; a second worker sent there looks for another free farm.
+- Favor exists in the team stock but nothing grants it yet.
 
 How it works (`Server/src/main/rts/game/`):
 

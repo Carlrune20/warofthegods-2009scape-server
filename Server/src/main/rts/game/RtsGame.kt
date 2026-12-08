@@ -32,11 +32,8 @@ class GameSettings {
     /** Most units a team may have at once. */
     var unitCap = 100
 
-    /**
-     * Nothing costs anything. On by default until gathering is in: without workers bringing in food, wood and
-     * gold the starting stock runs out after a handful of units.
-     */
-    var deathmatch = true
+    /** Nothing costs anything (`/rts deathmatch on`). Off by default: workers gather food, wood and gold. */
+    var deathmatch = false
 
     /** Players picked a team in the lobby: username to team index. */
     val picks = LinkedHashMap<String, Int>()
@@ -60,6 +57,9 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         private set
 
     val random = Random(map.seed xor 0x5EED)
+
+    /** Trees, rocks, animals and sell chests. */
+    val economy = Economy(this)
 
     private val unitsByNpc = HashMap<NPC, RtsUnit>()
     private val ais = HashMap<Team, RtsAi>()
@@ -94,6 +94,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             }
             if (team.ai) ais[team] = RtsAi(this, team)
         }
+        economy.spawnAnimals()
         val p = object : Pulse(1) {
             override fun pulse(): Boolean {
                 if (this@RtsGame !== RtsGames.current) return true
@@ -217,6 +218,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         }
         for (npc in arrowSources.values) npc.clear()
         arrowSources.clear()
+        economy.clear()
         unitsByNpc.clear()
         selections.clear()
         keepRegionsActive(false)
@@ -323,6 +325,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
      * walkable ground, and at least [BUILDING_GAP] tiles from other buildings.
      */
     fun placementProblem(team: Team, kind: BuildingKind, origin: Location): String? {
+        if (team.age < kind.minAge) return "${kind.displayName} needs ${AgeStep.name(kind.minAge)}: advance at your town center."
         val t = BuildingTemplates.get(kind, team.god)
         val mapMinX = map.baseX + MAP_MARGIN
         val mapMinY = map.baseY + MAP_MARGIN
@@ -398,6 +401,51 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             if (!walkable(spot.x, spot.y, spot.z)) spot = dest
             u.order(if (attack && !u.kind.worker) RtsUnit.Order.AttackMove(spot) else RtsUnit.Order.Move(spot))
         }
+    }
+
+    /**
+     * Right-click with workers: the job depends on what is there. An animal (or [npc]) is hunted, a carcass carved,
+     * a tree or rock gathered; an own building is built if unfinished, farmed if a farm, or gets what they carry.
+     * Anything else is a plain move. Returns what the workers were set to do, for messages and tests.
+     */
+    fun workAt(workers: List<RtsUnit>, tile: Location, npc: NPC? = null): String {
+        if (workers.isEmpty()) return "nothing"
+        val team = workers.first().team
+        if (npc != null && economy.isAnimal(npc)) {
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Hunt(npc)))
+            return "hunt"
+        }
+        val carcass = economy.carcasses.filter { !it.empty && maxDist(it.location, tile) <= 1 }.minByOrNull { maxDist(it.location, tile) }
+        if (carcass != null) {
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Carve(carcass)))
+            return "carve"
+        }
+        val node = economy.nodeAt(tile.x, tile.y, tile.z)
+        if (node != null) {
+            val resource = Yields.forScenery(node.id)!!.resource
+            for (w in workers) w.order(RtsUnit.Order.Gather(RtsUnit.Job.Node(node.location, node.id, resource)))
+            return resource.displayName
+        }
+        val b = team.buildings.firstOrNull { it.alive && it.contains(tile.x, tile.y) }
+        if (b != null) return workOn(workers, b)
+        orderGroup(workers, tile, attack = false)
+        return "move"
+    }
+
+    /** Workers sent to their own building [b]: build it, farm it (one worker; the rest go home) or drop off there. */
+    fun workOn(workers: List<RtsUnit>, b: Building): String {
+        if (!b.complete) {
+            for (w in workers) w.order(RtsUnit.Order.Build(b))
+            return "build"
+        }
+        if (b.kind.farm) {
+            val farmer = workers.minByOrNull { b.distanceTo(it.location) }!!
+            farmer.order(RtsUnit.Order.Gather(RtsUnit.Job.Farm(b)))
+            return "farm"
+        }
+        val spot = b.perimeter(workers.first().location).firstOrNull() ?: b.centre
+        orderGroup(workers, spot, attack = false)
+        return "move"
     }
 
     // ---- messages ----

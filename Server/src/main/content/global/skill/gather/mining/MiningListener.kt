@@ -147,6 +147,13 @@ class MiningListener : InteractionListener {
                 }
             }
 
+            // War of the Gods: a rock on the game map holds a fixed number of ores and is gone for good once empty.
+            val rtsDepleted = rts.game.Economy.at(node.location)?.playerHarvested(node as Scenery, resource!!.reward)
+            if (rtsDepleted != null) {
+                if (rtsDepleted || freeSlots(player) == 0) return true
+                return delayScript(player, getDelay(resource, tool))
+            }
+
             // Transform ore to depleted version
             if (!isEssence && resource!!.respawnRate != 0) {
                 SceneryBuilder.replace(node as Scenery, Scenery(resource!!.emptyId, node.getLocation(), node.type, node.rotation), resource!!.respawnDuration)

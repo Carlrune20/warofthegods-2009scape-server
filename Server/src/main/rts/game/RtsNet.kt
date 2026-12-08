@@ -19,13 +19,15 @@ import java.nio.ByteBuffer
  * |---|---|
  * | 1 move | u8 attackMove, u16 x, u16 y (absolute tile), units |
  * | 2 attack entity | u8 isPlayer, u16 index, units |
- * | 3 building | u16 building id, units: attack it if it's an enemy's, build it if it's ours and unfinished |
+ * | 3 building | u16 building id, units: attack it if it's an enemy's; workers build ours if unfinished, farm a farm |
  * | 4 place | u8 building kind, u16 x, u16 y (south-west corner), units (workers to build it) |
  * | 5 train | u16 building id, u8 unit kind, u8 count |
  * | 6 cancel | u16 building id (last queued unit, full refund) |
  * | 7 rally | u16 building id, u16 x, u16 y |
  * | 8 stop | units |
  * | 9 lobby | nothing: asks for a [MSG_LOBBY] |
+ * | 10 work | u16 x, u16 y, u16 npc index (0xFFFF none), units: workers hunt, carve, chop, mine, farm or move ([RtsGame.workAt]) |
+ * | 11 age up | u16 town center id: advance to the next age |
  *
  * Server -> client, opcode [SERVER_STATE] (variable short length): the first byte is the message type.
  * [MSG_STATE] is sent every [STATE_TICKS] ticks to everyone in a game, [MSG_LOBBY] when asked and when
@@ -85,7 +87,8 @@ object RtsNet {
                 val b = game.building(buf.u16()) ?: return
                 val us = units()
                 if (b.team === team) {
-                    if (!b.complete) for (u in us) if (u.kind.worker) u.order(RtsUnit.Order.Build(b))
+                    val workers = us.filter { it.kind.worker }
+                    if (workers.isNotEmpty()) game.workOn(workers, b)
                 } else {
                     for (u in us) if (!u.kind.worker) u.order(RtsUnit.Order.Attack(RtsUnit.Target.OfBuilding(b)))
                 }
@@ -121,12 +124,23 @@ object RtsNet {
                     break
                 }
             }
-            6 -> game.building(buf.u16())?.takeIf { it.team === team }?.cancelLast()
+            6 -> game.building(buf.u16())?.takeIf { it.team === team }?.let { it.cancelLast() || it.cancelAgeUp() }
             7 -> {
                 val b = game.building(buf.u16())?.takeIf { it.team === team } ?: return
                 b.rally = loc(buf.u16(), buf.u16())
             }
             8 -> for (u in units()) u.order(RtsUnit.Order.Idle)
+            10 -> {
+                val tile = loc(buf.u16(), buf.u16())
+                val npcIndex = buf.u16()
+                val npc = if (npcIndex == 0xFFFF) null else Repository.npcs.get(npcIndex)
+                val workers = units().filter { it.kind.worker }
+                game.workAt(workers, tile, npc)
+            }
+            11 -> {
+                val b = game.building(buf.u16())?.takeIf { it.team === team } ?: return
+                b.startAgeUp()?.let { player.sendMessage(it) }
+            }
         }
     }
 
@@ -201,6 +215,24 @@ object RtsNet {
         }
         b.put(UnitKind.values().size)
         for (k in UnitKind.values()) putCost(b, k.cost)
+        // Economy: my age, the age each building needs, an age advance under way, the next age's price, and
+        // what my workers carry.
+        b.put(team?.age ?: 1)
+        b.put(BuildingKind.values().size)
+        for (k in BuildingKind.values()) b.put(k.minAge)
+        val advancing = team?.buildings?.firstOrNull { it.alive && it.ageUp != null }
+        b.putShort(advancing?.id ?: 0xFFFF)
+        b.put(advancing?.let { a -> 100 - a.ageUpTicksLeft * 100 / a.ageUp!!.ticks } ?: 0)
+        val next = team?.let { AgeStep.after(it.age) }
+        b.put(next?.age ?: 0)
+        putCost(b, next?.cost ?: Cost())
+        val carriers = team?.units?.filter { it.alive && it.carried > 0 } ?: emptyList()
+        b.putShort(carriers.size)
+        for (u in carriers) {
+            b.putShort(u.npc.index)
+            b.put(u.carrying!!.ordinal)
+            b.put(u.carried.coerceAtMost(255))
+        }
         write(player, b)
     }
 

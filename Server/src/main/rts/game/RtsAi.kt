@@ -5,8 +5,8 @@ import core.game.world.map.Location
 /**
  * A simple computer opponent, so one person can play the whole loop.
  *
- * Every few seconds it keeps a handful of workers, puts up a barracks, an archery range, stables and
- * houses round its town center, keeps its military buildings training, defends its base, and sends
+ * Every few seconds it keeps its workers gathering food, wood and gold, puts up a storehouse, a barracks, an
+ * archery range, stables and houses round its town center, advances to Age II and works two farms, keeps its military buildings training, defends its base, and sends
  * its army at the nearest enemy town center in waves that grow each time.
  */
 class RtsAi(private val game: RtsGame, private val team: Team) {
@@ -14,7 +14,10 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
     private var waveSize = FIRST_WAVE
     private var attacking = false
 
-    private val buildOrder = listOf(BuildingKind.BARRACKS, BuildingKind.HOUSE, BuildingKind.ARCHERY_RANGE, BuildingKind.HOUSE, BuildingKind.STABLES)
+    private val buildOrder = listOf(
+        BuildingKind.STOREHOUSE, BuildingKind.BARRACKS, BuildingKind.HOUSE, BuildingKind.ARCHERY_RANGE, BuildingKind.HOUSE,
+        BuildingKind.STABLES, BuildingKind.FARM, BuildingKind.FARM,
+    )
 
     fun tick() {
         if (game.tick < nextThink || team.defeated) return
@@ -32,22 +35,41 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
             return
         }
 
-        // Buildings: follow the build order, then add houses when housing runs short.
+        // Advance to Age II once there's food to spare.
+        if (team.age == 1 && game.tick >= AGE_UP_TICK) tc.startAgeUp()
+
+        // Buildings: follow the build order (skipping what needs a later age), then add houses when housing runs short.
         val idleWorkers = workers.filter { it.order is RtsUnit.Order.Idle }
         val sites = team.buildings.count { it.alive && !it.complete }
-        if (sites == 0 && idleWorkers.isNotEmpty()) {
+        val builders = idleWorkers.ifEmpty { workers.filter { it.order is RtsUnit.Order.Gather && (it.order as RtsUnit.Order.Gather).job !is RtsUnit.Job.Farm }.take(2) }
+        if (sites == 0 && builders.isNotEmpty()) {
             val have = team.buildings.filter { it.alive }.groupingBy { it.kind }.eachCount()
-            val needed = HashMap<BuildingKind, Int>()
+            val cap = team.populationCap(game.settings.unitCap)
             var next: BuildingKind? = null
-            for (k in buildOrder) {
-                needed.merge(k, 1, Int::plus)
-                if ((have[k] ?: 0) < needed.getValue(k)) { next = k; break }
+            if (cap - team.population() < 4 && cap < game.settings.unitCap && (have[BuildingKind.STOREHOUSE] ?: 0) > 0) {
+                next = BuildingKind.HOUSE
+            } else {
+                // The first building of the order we haven't got and can pay for now.
+                val needed = HashMap<BuildingKind, Int>()
+                for (k in buildOrder) {
+                    needed.merge(k, 1, Int::plus)
+                    if (k.minAge > team.age || (have[k] ?: 0) >= needed.getValue(k)) continue
+                    if (!team.canAfford(k.cost, game.settings.deathmatch)) continue
+                    next = k
+                    break
+                }
             }
-            if (next == null && team.populationCap(game.settings.unitCap) - team.population() < 4 &&
-                team.populationCap(game.settings.unitCap) < game.settings.unitCap
-            ) next = BuildingKind.HOUSE
-            if (next != null) tryBuild(next, tc.centre, idleWorkers)
+            if (next != null) {
+                // A storehouse goes by the nearest rocks, if they are far from the town center.
+                val near = if (next == BuildingKind.STOREHOUSE) {
+                    game.economy.nearestNode(Resource.GOLD, tc.centre, GOLD_SEARCH_RADIUS)?.location?.takeIf { RtsGame.maxDist(it, tc.centre) > 30 } ?: tc.centre
+                } else tc.centre
+                tryBuild(next, near, builders)
+            }
         }
+
+        // Everyone else gathers.
+        for (w in workers.filter { it.order is RtsUnit.Order.Idle }) gather(w, workers)
 
         // Training: keep two in every military queue.
         for (b in team.buildings) {
@@ -85,6 +107,31 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
         }
     }
 
+    /** Sends idle worker [w] to the resource its team has fewest workers on (food and wood twice as many as gold). */
+    private fun gather(w: RtsUnit, workers: List<RtsUnit>) {
+        val on = workers.mapNotNull { (it.order as? RtsUnit.Order.Gather)?.job?.resource }.groupingBy { it }.eachCount()
+        val weights = mapOf(Resource.FOOD to 2.0, Resource.WOOD to 2.0, Resource.GOLD to 1.0)
+        for (r in Resource.values().sortedBy { (on[it] ?: 0) / weights.getValue(it) }) {
+            val job: RtsUnit.Job? = when (r) {
+                Resource.FOOD -> {
+                    val farm = team.buildings.firstOrNull { it.alive && it.complete && it.kind.farm && (it.farmer == null || !it.farmer!!.alive) }
+                    if (farm != null) RtsUnit.Job.Farm(farm)
+                    else when (val f = game.economy.nearestFood(w.location, SEARCH_RADIUS)) {
+                        is Carcass -> RtsUnit.Job.Carve(f)
+                        is core.game.node.entity.npc.NPC -> RtsUnit.Job.Hunt(f)
+                        else -> null
+                    }
+                }
+                else -> game.economy.nearestNode(r, w.location, if (r == Resource.GOLD) GOLD_SEARCH_RADIUS else SEARCH_RADIUS)
+                    ?.let { RtsUnit.Job.Node(it.location, it.id, r) }
+            }
+            if (job != null) {
+                w.order(RtsUnit.Order.Gather(job))
+                return
+            }
+        }
+    }
+
     /** Finds a spot for [kind] in rings round [near] and sends up to three [workers] to build it. */
     private fun tryBuild(kind: BuildingKind, near: Location, workers: List<RtsUnit>): Boolean {
         if (workers.isEmpty()) return false
@@ -108,7 +155,13 @@ class RtsAi(private val game: RtsGame, private val team: Team) {
 
     companion object {
         const val THINK_TICKS = 5
-        const val WORKERS = 5
+        const val WORKERS = 12
+        /** How far a computer worker looks for something to gather. */
+        const val SEARCH_RADIUS = 40
+        /** Rocks are few, in mines: look further for them. */
+        const val GOLD_SEARCH_RADIUS = 100
+        /** Not before a minute and a half in. */
+        const val AGE_UP_TICK = 150
         const val FIRST_WAVE = 6
         /** No attack waves before this (300 ticks is three minutes). */
         const val FIRST_ATTACK_TICK = 300
