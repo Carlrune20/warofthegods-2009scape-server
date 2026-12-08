@@ -54,7 +54,7 @@ class Building(
     var rally: Location? = null
 
     /** The look on show, as a map from part to the scenery object placed for it. */
-    private val shown = LinkedHashMap<BuildingLooks.LookPart, Scenery>()
+    private val shown = LinkedHashMap<BuildingLooks.LookPart, UpperLocs.Placed>()
     var lookState = BuildingLooks.State(1, 0)
         private set
     private var shownAge = 0
@@ -162,17 +162,17 @@ class Building(
     private fun show(parts: List<BuildingLooks.LookPart>) {
         val wanted = parts.toHashSet()
         val gone = shown.keys.filter { it !in wanted }
-        for (p in gone) SceneryBuilder.remove(shown.remove(p))
+        for (p in gone) UpperLocs.remove(shown.remove(p)!!)
         for (p in parts) {
             if (p in shown) continue
             val loc = Location.create(origin.x + p.dx, origin.y + p.dy, origin.z + p.z)
-            shown[p] = SceneryBuilder.add(Scenery(p.id, loc, p.type, p.rotation))
+            shown[p] = UpperLocs.add(p.id, loc, p.type, p.rotation)
         }
     }
 
     /** Takes a ruin's last objects away. */
     fun clearRuin() {
-        for (o in shown.values) SceneryBuilder.remove(o)
+        for (o in shown.values) UpperLocs.remove(o)
         shown.clear()
         ruinUntil = -1
     }

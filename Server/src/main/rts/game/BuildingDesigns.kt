@@ -12,9 +12,11 @@ import rts.game.BuildingLooks.Role
  *
  * | | Saradomin | Zamorak |
  * |---|---|---|
- * | Age I | thatched cottages (Rimmington, Draynor) | Barbarian Village longhall, thatched huts |
- * | Age II | timber-framed (Seers' Village, Catherby) | stone and dark slate (Burthorpe, Ardougne) |
- * | Age III | white stone (Falador) | grey and dark stone (Varrock, Edgeville) |
+ * | Age I | thatched cottages (Yanille) | Barbarian Village longhall, brown wood (Rimmington) |
+ * | Age II | timber frame under thatch (Catherby, Seers' Village) | dark stone and slate (Burthorpe, Draynor) |
+ * | Age III | pale stone, red tiles (Falador) | grey stone, slate (Varrock, Edgeville) |
+ *
+ * Single-storey houses work best: upper floors have no floor tiles in a copy, so you would see into them.
  *
  * Each design is drawn with its front (gate) to the south at rotation 0.
  */
@@ -37,26 +39,26 @@ object Designs {
 
     private fun src(x: Int, y: Int, w: Int, h: Int) = TemplateSource(x, y, w, h)
 
-    // Houses by style: [god][age - 1].
+    // Houses by style: [god][age - 1], picked from screenshots of every house of a suitable size in the towns.
     private val HALL = mapOf(
-        God.SARADOMIN to listOf(src(2953, 3201, 9, 6), src(2708, 3475, 10, 9), src(3043, 3340, 10, 11)),
-        God.ZAMORAK to listOf(src(3074, 3435, 10, 11), src(2916, 3571, 10, 8), src(3278, 3379, 9, 11)),
+        God.SARADOMIN to listOf(src(2608, 3088, 10, 11), src(2814, 3438, 11, 8), src(3025, 3374, 8, 11)),
+        God.ZAMORAK to listOf(src(3074, 3435, 10, 11), src(2916, 3555, 8, 8), src(3190, 3381, 7, 7)),
     )
     private val LODGE = mapOf(
-        God.SARADOMIN to listOf(src(3089, 3264, 7, 5), src(2723, 3486, 6, 4), src(2974, 3371, 5, 5)),
-        God.ZAMORAK to listOf(src(3088, 3273, 5, 5), src(2929, 3534, 6, 6), src(3103, 3497, 7, 7)),
+        God.SARADOMIN to listOf(src(2548, 3097, 7, 7), src(2797, 3435, 5, 8), src(3010, 3343, 6, 6)),
+        God.ZAMORAK to listOf(src(2960, 3194, 7, 6), src(3088, 3273, 5, 5), src(3103, 3497, 7, 7)),
     )
     private val COTTAGE = mapOf(
-        God.SARADOMIN to listOf(src(3088, 3273, 5, 5), src(2723, 3486, 6, 4), src(2974, 3371, 5, 5)),
-        God.ZAMORAK to listOf(src(3096, 3277, 5, 6), src(2905, 3530, 7, 4), src(3237, 3422, 4, 6)),
+        God.SARADOMIN to listOf(src(2548, 3077, 4, 6), src(2599, 3285, 4, 5), src(2955, 3384, 7, 8)),
+        God.ZAMORAK to listOf(src(2610, 3285, 6, 5), src(3096, 3255, 6, 5), src(3205, 3410, 5, 4)),
     )
     private val BARRACKS_HALL = mapOf(
-        God.SARADOMIN to listOf(src(2964, 3202, 8, 7), src(2708, 3475, 10, 9), src(3011, 3330, 9, 7)),
-        God.ZAMORAK to listOf(src(3074, 3435, 10, 11), src(2927, 3564, 8, 8), src(3184, 3419, 8, 10)),
+        God.SARADOMIN to listOf(src(2548, 3097, 7, 7), src(2814, 3438, 11, 8), src(3011, 3330, 9, 7)),
+        God.ZAMORAK to listOf(src(3074, 3435, 10, 11), src(3096, 3277, 5, 6), src(3103, 3497, 7, 7)),
     )
     private val RANGE_HOUSE = mapOf(
-        God.SARADOMIN to listOf(src(2960, 3194, 7, 6), src(2814, 3438, 11, 8), src(2987, 3362, 9, 7)),
-        God.ZAMORAK to listOf(src(3096, 3255, 6, 5), src(2642, 3333, 9, 8), src(3103, 3497, 7, 7)),
+        God.SARADOMIN to listOf(src(2797, 3435, 5, 8), src(2817, 3447, 12, 4), src(2987, 3362, 9, 7)),
+        God.ZAMORAK to listOf(src(2964, 3202, 8, 7), src(2929, 3534, 6, 6), src(3235, 3402, 7, 8)),
     )
 
     fun compose(kind: BuildingKind, god: God, age: Int): Look {
@@ -105,23 +107,28 @@ object Designs {
         val a = age - 1
         val hall = c.house(HALL.getValue(god)[a], align = Align.NORTH_WEST, margin = 1)
         val lodgeSrc = LODGE.getValue(god)[a]
-        c.houseAt(lodgeSrc, c.w - 1 - lodgeSrc.width - 1, c.h - 1 - lodgeSrc.height)
+        // The lodge beside the hall if there is room, else at the front right of the yard.
+        val besideX = c.w - 2 - lodgeSrc.width
+        val beside = besideX >= hall.x1 + 2
+        val lodge = if (beside) c.houseAt(lodgeSrc, besideX, c.h - 1 - lodgeSrc.height) else c.houseAt(lodgeSrc, besideX, 2)
         c.fence(age, gate = true, sideGaps = true)
         c.torches(age)
-        // The campfire in the middle of the yard, ringed with stones and logs.
+        // The campfire in the yard in front of the hall, ringed with stones and logs.
         val fx = c.w / 2
-        val fy = minOf(hall.y0 - 3, c.h / 2 - 1).coerceAtLeast(4)
+        val fy = ((hall.y0 + 1) / 2).coerceIn(3, c.h / 2)
         c.obj(Pieces.FIRE, fx, fy, role = Role.YARD)
         c.obj(Pieces.STONE_PILE, fx - 1, fy - 1)
         c.obj(Pieces.STONE_PILE, fx + 1, fy + 1)
         c.obj(Pieces.LOG_PILE, fx + 1, fy - 1)
         c.obj(Pieces.LOG_PILE, fx - 1, fy + 1)
-        // Woodpile and stores at the front right, a cart's worth of sacks and barrels at the front left.
-        for (x in c.w - 6 until c.w - 2) c.obj(Pieces.LOG_PILE, x, 2)
-        c.obj(Pieces.CRATES, c.w - 3, 3)
-        c.obj(Pieces.BARREL, 2, 2)
-        c.obj(Pieces.BARREL, 3, 2)
-        c.obj(Pieces.SACKS, 2, 3)
+        // A woodpile and stores at the front, sacks and barrels by the gate.
+        val pileX = if (beside) c.w - 6 else 2
+        for (x in pileX until pileX + 4) c.obj(Pieces.LOG_PILE, x, 2)
+        c.obj(Pieces.CRATES, pileX + 3, 3)
+        val storeX = if (beside) 2 else lodge.x0 - 3
+        c.obj(Pieces.BARREL, storeX, 2)
+        c.obj(Pieces.BARREL, storeX + 1, 2)
+        c.obj(Pieces.SACKS, storeX, 3)
         if (age >= 2) c.obj(Pieces.HAY_BALES, 2, c.h / 2)
         if (age >= 3) c.obj(Pieces.WEAPON_RACK, c.w - 3, c.h / 2)
     }
@@ -174,7 +181,15 @@ object Designs {
 
         fun houseAt(src: TemplateSource, x: Int, y: Int): Placed {
             val t = BuildingTemplates.get(src)
+            // Walls by floor, to drop roof pieces that would float (an upper roof over a floor we don't copy).
+            val walls = t.parts.filter { it.type in 0..3 || it.type == 9 }.map { Triple(it.dx, it.dy, it.z) }.toHashSet()
+            fun supported(p: BuildingTemplates.Part): Boolean {
+                if (p.z == 0) return true
+                for (dx in -1..1) for (dy in -1..1) if (Triple(p.dx + dx, p.dy + dy, p.z - 1) in walls) return true
+                return false
+            }
             for (p in t.parts) {
+                if (!supported(p)) continue
                 val role = when {
                     p.type in 12..21 -> Role.ROOF
                     p.z > 0 -> Role.UPPER

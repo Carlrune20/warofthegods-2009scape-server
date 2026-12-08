@@ -41,6 +41,8 @@ object RtsNet {
     const val MSG_STATE = 1
     const val MSG_LOBBY = 2
     const val MSG_NO_GAME = 3
+    /** Objects on upper floors: u16 count, then u8 plane, u16 x, u16 y, u16 id (0xFFFF removes), u8 type, u8 rotation. */
+    const val MSG_LOCS = 4
 
     const val STATE_TICKS = 2
     private const val NONE = 255
@@ -282,7 +284,7 @@ object RtsNet {
         for (p in Repository.players) if (p != null && p.isActive) sendLobby(p)
     }
 
-    private fun write(player: Player, buffer: IoBuffer) {
+    fun write(player: Player, buffer: IoBuffer) {
         if (player.isArtificial) return
         val session = player.session ?: return
         val isaac = session.isaacPair ?: return
