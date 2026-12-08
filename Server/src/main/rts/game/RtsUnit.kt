@@ -104,8 +104,50 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         lastAttackedTick = game.tick
     }
 
+    /** A free tile this unit is stepping onto to get off another unit's tile (see [RtsGame.spreadOut]). */
+    private var sidestep: Location? = null
+
+    /** Standing still (not walking anywhere), so it may be asked to step off a shared tile. */
+    val settled: Boolean get() = sidestep == null && npc.walkingQueue.queue.isEmpty()
+
+    /** Every tile under this unit (more than one for big units). */
+    fun tiles(at: Location = location): List<Location> {
+        val size = npc.size()
+        if (size <= 1) return listOf(at)
+        val out = ArrayList<Location>(size * size)
+        for (x in 0 until size) for (y in 0 until size) out += at.transform(x, y, 0)
+        return out
+    }
+
+    /** Whether standing at [spot] still lets this unit do what it is doing (fight its target, build its site, guard). */
+    fun canStandAt(spot: Location): Boolean {
+        val o = order
+        if (kind.worker && o is Order.Build) return o.building.distanceTo(spot) <= 1
+        val target = engaged
+        if (target != null && target.valid) {
+            val d = when (target) {
+                is Target.OfEntity -> edgeDistance(spot, npc.size(), target.entity.location, target.entity.size())
+                is Target.OfBuilding -> target.building.distanceTo(spot)
+            }
+            return d in 1..kind.range
+        }
+        if (o == Order.Idle) return guard.withinMaxnormDistance(spot, LEASH)
+        return true
+    }
+
+    /** Steps onto the free tile [spot]; an idle unit also guards from there, so it doesn't walk back. */
+    fun sidestepTo(spot: Location) {
+        val path = Pathfinder.find(npc, spot, true, Pathfinder.SMART)
+        if (path.points.isEmpty()) return
+        sidestep = spot
+        if (order == Order.Idle) guard = spot
+        path.walk(npc)
+        npc.walkingQueue.isRunning = kind.runs
+    }
+
     fun tick() {
         if (!alive) return
+        sidestep?.let { if (it == location || npc.walkingQueue.queue.isEmpty()) sidestep = null }
         if (kind.worker) {
             tickWorker()
             return
@@ -163,7 +205,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
                     return
                 }
                 if (b.distanceTo(npc) <= 1) {
-                    npc.walkingQueue.reset()
+                    if (sidestep == null) npc.walkingQueue.reset()
                     npc.faceLocation(b.centre)
                     if (game.tick >= nextAttackTick) {
                         npc.animate(BUILD_ANIMATION)
@@ -215,7 +257,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         engaged = target
         val dist = distanceTo(target)
         if (dist <= kind.range && dist >= 1) {
-            npc.walkingQueue.reset()
+            if (sidestep == null) npc.walkingQueue.reset()
             pathDest = null
             when (target) {
                 is Target.OfEntity -> npc.face(target.entity)
@@ -274,6 +316,7 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
      * destinations are approached in legs of at most [LEG] tiles.
      */
     private fun moveTowards(dest: Location, repathEvery: Int = 10) {
+        if (sidestep != null) return
         val queueEmpty = npc.walkingQueue.queue.isEmpty()
         if (pathDest == dest && !queueEmpty && game.tick < nextPathTick) return
         if (pathDest != dest) failedPaths = 0
@@ -331,13 +374,16 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
         val BUILD_ANIMATION = Animation(898)
 
         /** Distance between the nearest tiles of two entities (for NPCs bigger than one tile). */
-        fun edgeDistance(a: Entity, b: Entity): Int {
-            val ax2 = a.location.x + a.size() - 1
-            val ay2 = a.location.y + a.size() - 1
-            val bx2 = b.location.x + b.size() - 1
-            val by2 = b.location.y + b.size() - 1
-            val dx = max(0, max(b.location.x - ax2, a.location.x - bx2))
-            val dy = max(0, max(b.location.y - ay2, a.location.y - by2))
+        fun edgeDistance(a: Entity, b: Entity): Int = edgeDistance(a.location, a.size(), b.location, b.size())
+
+        /** Tiles between the nearest edges of two square areas (0 when they overlap). */
+        fun edgeDistance(a: Location, aSize: Int, b: Location, bSize: Int): Int {
+            val ax2 = a.x + aSize - 1
+            val ay2 = a.y + aSize - 1
+            val bx2 = b.x + bSize - 1
+            val by2 = b.y + bSize - 1
+            val dx = max(0, max(b.x - ax2, a.x - bx2))
+            val dy = max(0, max(b.y - ay2, a.y - by2))
             return max(dx, dy)
         }
 
