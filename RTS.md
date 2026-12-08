@@ -78,17 +78,37 @@ game is set up and played with `/rts` commands (`/rts help` lists them):
 
 - `/rts quickgame [size] [seed]`: Saradomin vs Zamorak straight away. Or `/rts newgame`, `/rts join <team>`,
   `/rts team add|remove|god|ai ...`, `/rts set size|seed|cap <n>`, then `/rts start`. `/rts end` ends the game.
-- `/rts build <town center|house|barracks|archery range|stables>` puts a site centred where you stand; selected
-  workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|cavalry> [count]`.
+- `/rts build <town center|house|barracks|archery range|wizard tower|fortress|tower>` puts a site centred where you
+  stand; selected workers (or the 3 nearest) build it. `/rts train <worker|warrior|archer|mage|knight> [count]`.
+  `/rts research watch towers` (at a tower) makes every tower of the team shoot.
 - `/rts sel all|army|workers|<unit> [radius]`, then `/rts move` or `/rts attack` (attack-move) to where you stand,
   or to `x y` map tiles. `/rts stop`, `/rts rally`, `/rts status`, `/rts surrender`.
 
-| Unit | God's NPC (Saradomin / Zamorak) | Trained at | Cost | Health | Hit | Speed |
-|---|---|---|---|---|---|---|
-| Worker | Farmer / Zamorak crafter | Town center | 50 F | 25 | builds, never fights | walks |
-| Warrior | White Knight / Black Knight | Barracks | 50 F 20 G | 50 | 6-9 every 4 ticks | walks |
-| Archer | Spiritual ranger / Zamorak ranger | Archery range | 40 F 40 W | 40 | 5-8 every 5 ticks, range 7 | walks |
-| Cavalry | Unicorn / Hellhound (placeholders) | Stables | 80 F 60 G | 80 | 8-11 every 4 ticks | runs (2 tiles a tick) |
+| Unit | God's NPC (Saradomin / Zamorak) | Style | Trained at | Cost | Health | Hit | Range |
+|---|---|---|---|---|---|---|---|
+| Worker | Farmer / Zamorak crafter | - | Town center | 50 F | 25 | builds, never fights | |
+| Warrior | Spiritual warrior / Zamorak warrior | melee | Barracks | 50 F 20 G | 50 | 6-9 every 4 ticks | 1 |
+| Archer | Spiritual ranger / Zamorak ranger | ranged | Archery range | 40 F 40 W | 40 | 5-8 every 5 ticks | 7 |
+| Mage | Wizard / Dark wizard | magic | Wizard tower | 60 F 50 G | 40 | air 5, water 6, earth 7 or fire 8 strike every 5 ticks | 7 |
+| Knight | White Knight / Black Knight | melee | Fortress | 60 F 75 G | 100 | 9-12 every 4 ticks (trains in twice a warrior's time) | 1 |
+
+The combat triangle applies (`rts.game.Style`): melee beats ranged, ranged beats magic, magic beats melee. A blow
+against the style it beats does 1.5 times its damage, against the style that beats it 0.75 times. Tower and fortress
+arrows count as ranged. Workers, players and buildings have no style.
+
+| Building | Saradomin / Zamorak look | Cost | Health | Notes |
+|---|---|---|---|---|
+| Town center | Falador inn / Varrock house | 300 W 200 G | 3000 | Trains workers, houses 10, shoots arrows (8 tiles) |
+| House | Falador / Varrock houses | 60 W | 400 | Houses 5 |
+| Barracks | Falador smithy / Varrock hall | 150 W 50 G | 1200 | Trains warriors |
+| Archery range | Falador / Edgeville houses | 150 W | 1000 | Trains archers |
+| Wizard tower | Wizards' Tower / chaos temple | 100 W 150 G | 1800 | Trains mages |
+| Fortress | White Knights' castle keep / Kinshra fortress keep | 300 W 400 G | 8000 | Trains knights, shoots volleys of 4 arrows (10 tiles) |
+| Tower | Sorcerer's tower / Dark Wizards' Tower | 50 W 100 G | 1800 | Shoots (8 tiles) once Watch towers (100 W 100 G, 30 s) is researched |
+
+Each team starts with four finished towers, one off each corner of its town center (team base clearings are 32
+tiles in radius to make room). A player who dies during a game comes back in front of their team's main town center
+(its oldest standing one; `RtsGames.respawnSpot`, called from `DeathTask`).
 
 Buildings are copies of real RuneScape buildings (walls, furniture, upper floors and roofs read from the cache's
 landscape files): Saradomin builds like Falador, Zamorak like Varrock (`rts.game.BuildingKind` names the source

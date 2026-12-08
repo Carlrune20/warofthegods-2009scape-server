@@ -78,6 +78,10 @@ public final class DeathTask extends NodeTask {
 		e.removeAttribute("state:death");
 		e.removeAttribute("tick:death");
 		Location spawn = e.getProperties().isSafeZone() ? e.getProperties().safeRespawn : e.getProperties().getSpawnLocation();
+		if (e instanceof Player) {
+			Location rtsSpawn = rts.game.RtsGames.respawnSpot((Player) e); // War of the Gods: back at the team's main town center
+			if (rtsSpawn != null) spawn = rtsSpawn;
+		}
 		e.getAnimator().forceAnimation(Animator.RESET_A);
 		e.getProperties().setTeleportLocation(spawn);
 		e.unlock();

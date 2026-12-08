@@ -80,6 +80,7 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
             val tc = placeBuilding(team, BuildingKind.TOWN_CENTER, townCenterOrigin(team), force = true)
                 ?: error("Could not place ${team.name}'s town center")
             tc.completeNow()
+            placeStartingTowers(team, tc)
             repeat(START_WORKERS) { i ->
                 val spot = tc.perimeter(map.toWorld(map.widthTiles / 2, map.heightTiles / 2)).getOrNull(i * 2) ?: tc.origin
                 spawnUnit(team, UnitKind.WORKER, spot)
@@ -107,6 +108,27 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         }
         pulse = p
         GameWorld.Pulser.submit(p)
+    }
+
+    /**
+     * Four finished towers, one off each corner of the town center ([START_TOWER_GAP] tiles out, or a little
+     * further where the ground there doesn't fit). They don't shoot until the team researches Watch towers.
+     */
+    private fun placeStartingTowers(team: Team, tc: Building) {
+        val t = BuildingTemplates.get(BuildingKind.TOWER, team.god)
+        for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1)) {
+            for (extra in 0 until START_TOWER_TRIES) {
+                val gap = START_TOWER_GAP + extra
+                val x = if (sx < 0) tc.origin.x - gap - t.width else tc.origin.x + tc.width + gap
+                val y = if (sy < 0) tc.origin.y - gap - t.height else tc.origin.y + tc.height + gap
+                val origin = Location.create(x, y, tc.origin.z)
+                if (placementProblem(team, BuildingKind.TOWER, origin) != null) continue
+                placeBuilding(team, BuildingKind.TOWER, origin)?.completeNow()
+                break
+            }
+        }
+        val placed = team.buildings.count { it.kind == BuildingKind.TOWER }
+        if (placed < 4) core.api.log(this::class.java, core.tools.Log.WARN, "${team.name} got only $placed of 4 starting towers (ground not clear).")
     }
 
     private fun townCenterOrigin(team: Team): Location {
@@ -298,6 +320,27 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
         return best
     }
 
+    /** Up to [count] enemy units within [radius] of [from] (and passing [filter]), nearest first. */
+    fun nearestEnemies(team: Team, from: Location, radius: Int, count: Int, filter: (Entity) -> Boolean = { true }): List<Entity> {
+        if (count <= 1) return listOfNotNull(nearestEnemy(team, from, radius, filter))
+        return teams.asSequence().filter { it !== team && !it.defeated }.flatMap { it.units.asSequence() }
+            .filter { it.alive && maxDist(from, it.location) <= radius && filter(it.npc) }
+            .sortedBy { maxDist(from, it.location) }.take(count).map { it.npc as Entity }.toList()
+    }
+
+    /** The combat-triangle style of [entity]: a unit's own, nothing for players and everything else. */
+    fun styleOf(entity: Entity): Style = unitOf(entity)?.kind?.style ?: Style.NONE
+
+    /**
+     * Where [player] comes back after dying: in front of their team's main town center (the oldest one
+     * standing), or null when they are on no team or it has none. Called by the death code.
+     */
+    fun respawnSpot(player: Player): Location? {
+        val team = teamOf(player) ?: return null
+        val tc = team.townCenters().firstOrNull() ?: return null
+        return tc.perimeter(map.toWorld(map.widthTiles / 2, map.heightTiles / 2), ring = 2).firstOrNull()
+    }
+
     fun nearestEnemyBuilding(team: Team, from: Location, radius: Int): Building? =
         teams.filter { it !== team && !it.defeated }.flatMap { it.buildings }.filter { it.alive && it.distanceTo(from) <= radius }
             .minByOrNull { it.distanceTo(from) }
@@ -466,10 +509,13 @@ class RtsGame(val settings: GameSettings, val map: GeneratedMap, val teams: List
 
     companion object {
         const val START_WORKERS = 3
+        /** Tiles between the town center and each starting tower, and how many tiles further out to try. */
+        const val START_TOWER_GAP = 2
+        const val START_TOWER_TRIES = 6
         const val REBUILD_TICKS = 200 // 2 minutes
         const val BUILDING_GAP = 2
         const val MAP_MARGIN = 10
-        const val BASE_RADIUS = 24
+        const val BASE_RADIUS = 32
         private const val REGION_VIEWER = "rts:game"
 
         /** Ground a unit can stand on (no wall, object, water or other block). */

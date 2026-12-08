@@ -48,6 +48,12 @@ class Building(
     var trainTicksLeft = 0
         private set
 
+    /** Research under way here (it takes the place of training), or null. */
+    var research: Research? = null
+        private set
+    var researchTicksLeft = 0
+        private set
+
     /** Where trained units walk to, or null to stay by the building. */
     var rally: Location? = null
 
@@ -164,9 +170,10 @@ class Building(
         for (x in 0 until width) for (y in 0 until height) {
             RegionManager.removeClippingFlag(origin.z, origin.x + x, origin.y + y, false, FOOTPRINT_FLAG)
         }
-        // Units in training or queued here are lost with the building.
+        // Units in training or queued here are lost with the building, and so is research under way.
         training = null
         queue.clear()
+        research = null
     }
 
     // ---- training ----
@@ -189,10 +196,45 @@ class Building(
         return true
     }
 
+    // ---- research ----
+
+    /** Starts [research] here; the cost is paid now. Returns null when started, or the reason it can't be. */
+    fun startResearch(research: Research): String? {
+        if (!alive) return "That building is gone."
+        if (research.at != kind) return "${research.displayName} is researched at a ${research.at.displayName.lowercase()}."
+        if (!complete) return "${kind.displayName} isn't finished yet."
+        if (research in team.researched) return "${research.displayName} is already researched."
+        if (team.researching(research) != null) return "${research.displayName} is already being researched."
+        if (this.research != null || training != null) return "This ${kind.displayName.lowercase()} is busy."
+        if (!team.pay(research.cost, game.settings.deathmatch)) return "Not enough resources: ${research.displayName} costs ${research.cost}."
+        this.research = research
+        researchTicksLeft = research.ticks
+        return null
+    }
+
+    /** Stops the research under way here, with a full refund. */
+    fun cancelResearch(): Boolean {
+        val r = research ?: return false
+        research = null
+        team.refund(r.cost, game.settings.deathmatch)
+        return true
+    }
+
+    private fun tickResearch() {
+        val r = research ?: return
+        if (--researchTicksLeft > 0) return
+        research = null
+        team.researched += r
+        game.messageTeam(team, "${r.displayName} researched.")
+    }
+
+    /** Shoots now: it has a bow, and the research it needs, if any, is done. */
+    val shoots: Boolean get() = kind.arrowRange > 0 && (kind.arrowsNeed == null || kind.arrowsNeed in team.researched)
+
     fun tick() {
         if (!alive || !complete) return
-        tickTraining()
-        if (kind.arrowRange > 0) tickArrows()
+        if (research != null) tickResearch() else tickTraining()
+        if (shoots) tickArrows()
     }
 
     private fun tickTraining() {
@@ -218,15 +260,21 @@ class Building(
         rally?.let { unit.order(RtsUnit.Order.Move(it)) }
     }
 
+    /** A volley of up to [BuildingKind.arrowVolley] arrows, each at a different enemy, the nearest first. */
     private fun tickArrows() {
         if (game.tick < nextArrowTick) return
-        val target = game.nearestEnemy(team, centre, kind.arrowRange + width / 2) { distanceTo(it) <= kind.arrowRange } ?: return
-        nextArrowTick = game.tick + ARROW_TICKS
+        val range = kind.arrowRange
+        val targets = game.nearestEnemies(team, centre, range + width / 2, kind.arrowVolley) { distanceTo(it) <= range }
+        if (targets.isEmpty()) return
+        nextArrowTick = game.tick + kind.arrowTicks
         val start = centre
-        val dist = max(abs(start.x - target.location.x), abs(start.y - target.location.y))
-        Projectile.create(start, target.location, ARROW_GFX, 80, 36, 0, 46 + dist * 5, 15, 0).send()
-        val delay = 1 + dist / 4
-        target.impactHandler.manualHit(game.arrowSource(team), ARROW_MIN + game.random.nextInt(ARROW_MAX - ARROW_MIN + 1), HitsplatType.NORMAL, delay)
+        for (target in targets) {
+            val dist = max(abs(start.x - target.location.x), abs(start.y - target.location.y))
+            Projectile.create(start, target.location, ARROW_GFX, 80, 36, 0, 46 + dist * 5, 15, 0).send()
+            val delay = 1 + dist / 4
+            val damage = ARROW_MIN + game.random.nextInt(ARROW_MAX - ARROW_MIN + 1)
+            target.impactHandler.manualHit(game.arrowSource(team), Style.RANGED.damageAgainst(game.styleOf(target), damage), HitsplatType.NORMAL, delay)
+        }
     }
 
     override fun toString(): String = "${team.name} ${kind.displayName.lowercase()} #$id"
@@ -238,7 +286,6 @@ class Building(
         const val FOOTPRINT_FLAG = 0x100
         const val ROOFLESS_BELOW = 0.35
         const val MAX_QUEUE = 10
-        const val ARROW_TICKS = 3
         const val ARROW_GFX = 11
         const val ARROW_MIN = 4
         const val ARROW_MAX = 7

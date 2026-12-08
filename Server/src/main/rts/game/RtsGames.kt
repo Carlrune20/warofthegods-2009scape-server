@@ -26,6 +26,10 @@ object RtsGames {
     var lobbyOpen = false
         private set
 
+    /** Where a player who died comes back: their team's main town center while a game runs, else null. */
+    @JvmStatic
+    fun respawnSpot(player: Player): Location? = current?.takeIf { it.state == RtsGame.State.RUNNING }?.respawnSpot(player)
+
     fun newLobby(): GameSettings {
         settings = GameSettings()
         lobbyOpen = true

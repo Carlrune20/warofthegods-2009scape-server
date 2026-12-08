@@ -14,6 +14,7 @@ import core.game.system.config.NPCConfigParser
 import core.game.world.map.Location
 import core.game.world.map.path.Pathfinder
 import core.game.world.update.flag.context.Animation
+import core.game.world.update.flag.context.Graphics
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sign
@@ -29,8 +30,9 @@ import kotlin.math.sign
  * - [Order.Idle] guards the spot: it fights enemies that come within [UnitKind.sight] and walks back
  *   once they are dead or it has chased them more than [LEASH] tiles (a "defensive" stance).
  *
- * Combat is the game's own, not RuneScape's: every blow lands for [UnitKind.minHit]..[UnitKind.maxHit],
- * every [UnitKind.attackTicks] ticks, and there is no hit immunity, so focus fire works.
+ * Combat is the game's own, not RuneScape's: every blow lands for [UnitKind.minHit]..[UnitKind.maxHit] (a mage's
+ * for its [Spell]'s damage), every [UnitKind.attackTicks] ticks, and there is no hit immunity, so focus fire works.
+ * The combat triangle ([Style]) then makes it stronger or weaker against the target's style.
  */
 class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NPC) {
     sealed class Order {
@@ -74,14 +76,18 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     val location: Location get() = npc.location
 
     private val attackAnimation: Animation by lazy {
-        val key = if (kind.range > 1) NPCConfigParser.RANGE_ANIMATION else NPCConfigParser.MELEE_ANIMATION
+        val key = when (kind.style) {
+            Style.MAGIC -> NPCConfigParser.MAGIC_ANIMATION
+            Style.RANGED -> NPCConfigParser.RANGE_ANIMATION
+            else -> NPCConfigParser.MELEE_ANIMATION
+        }
         val configured: Any? = npc.definition.getConfiguration<Any?>(key, null)
         val id = when (configured) {
             is Animation -> configured.id
             is Number -> configured.toInt()
             else -> 0
         }
-        Animation(if (id > 0) id else if (kind.range > 1) 426 else 422)
+        Animation(if (id > 0) id else when (kind.style) { Style.MAGIC -> 711; Style.RANGED -> 426; else -> 422 })
     }
 
     fun order(newOrder: Order) {
@@ -287,20 +293,29 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
 
     private fun strike(target: Target, dist: Int) {
         npc.animate(attackAnimation)
-        val damage = if (kind.maxHit <= 0) 0 else kind.minHit + game.random.nextInt(kind.maxHit - kind.minHit + 1)
+        val spell = if (kind.style == Style.MAGIC) Spell.values()[game.random.nextInt(Spell.values().size)] else null
+        val projectile = spell?.projectile ?: kind.projectile
+        val base = when {
+            spell != null -> spell.damage
+            kind.maxHit <= 0 -> 0
+            else -> kind.minHit + game.random.nextInt(kind.maxHit - kind.minHit + 1)
+        }
         val delay = if (kind.range > 1) 1 + dist / 3 else 0
+        if (spell != null) npc.graphics(Graphics(spell.startGfx, 92))
         when (target) {
             is Target.OfEntity -> {
                 val victim = target.entity
-                if (kind.projectile >= 0) Projectile.ranged(npc, victim, kind.projectile, 40, 36, 30, 15).send()
+                if (projectile >= 0) Projectile.ranged(npc, victim, projectile, 40, 36, 30, 15).send()
+                if (spell != null) victim.graphics(Graphics(spell.endGfx, 92, delay * 30))
                 game.unitOf(victim)?.attackedBy(npc)
+                val damage = if (base <= 0) 0 else kind.style.damageAgainst(game.styleOf(victim), base)
                 if (delay == 0) victim.impactHandler.manualHit(npc, damage, HitsplatType.NORMAL)
                 else victim.impactHandler.manualHit(npc, damage, HitsplatType.NORMAL, delay)
             }
             is Target.OfBuilding -> {
                 val b = target.building
-                if (kind.projectile >= 0) {
-                    Projectile.create(npc.location, b.centre, kind.projectile, 40, 0, 30, 46 + dist * 5, 15, 0).send()
+                if (projectile >= 0) {
+                    Projectile.create(npc.location, b.centre, projectile, 40, 0, 30, 46 + dist * 5, 15, 0).send()
                 }
                 game.scheduleBuildingDamage(b, kind.buildingDamage, npc, delay)
             }
@@ -370,7 +385,8 @@ class RtsUnit(val game: RtsGame, val team: Team, val kind: UnitKind, val npc: NP
     companion object {
         /** How far an idle unit chases before it walks back to its post. */
         const val LEASH = 12
-        const val LEG = 40
+        /** At most 35 tiles a leg, so a diagonal leg stays within the pathfinder's 50-tile limit. */
+        const val LEG = 35
         val BUILD_ANIMATION = Animation(898)
 
         /** Distance between the nearest tiles of two entities (for NPCs bigger than one tile). */
