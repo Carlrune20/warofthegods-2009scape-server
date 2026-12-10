@@ -53,6 +53,12 @@ object RtsNet {
     const val MSG_NO_GAME = 3
     /** Objects on upper floors: u16 count, then u8 plane, u16 x, u16 y, u16 id (0xFFFF removes), u8 type, u8 rotation. */
     const val MSG_LOCS = 4
+    /**
+     * NPC type overrides made in the editor ([RtsContent.npcs]): u8 flags (1 = forget earlier overrides first), u16 count,
+     * then per NPC u16 id, u16 length and that many bytes of NPC type opcodes (ending with 0), which the client decodes
+     * on top of the cache's type. Sent on login; long lists are split over several messages.
+     */
+    const val MSG_NPC_TYPES = 5
 
     const val STATE_TICKS = 2
     private const val NONE = 255
@@ -373,6 +379,34 @@ object RtsNet {
             for (m in members) b.putString(m)
         }
         write(player, b)
+    }
+
+    /** Sends every NPC type override to [player] (see [MSG_NPC_TYPES]). */
+    fun sendNpcTypes(player: Player) {
+        val entries = RtsContent.npcOverrides().map { (id, o) -> id to o.encode() }
+        var i = 0
+        var first = true
+        while (first || i < entries.size) {
+            var size = 0
+            var n = 0
+            while (i + n < entries.size && size + entries[i + n].second.size + 4 < 30000) {
+                size += entries[i + n].second.size + 4
+                n++
+            }
+            if (n == 0 && i < entries.size) n = 1
+            val b = IoBuffer(SERVER_STATE, PacketHeader.SHORT)
+            b.put(MSG_NPC_TYPES)
+            b.put(if (first) 1 else 0)
+            b.putShort(n)
+            for ((id, bytes) in entries.subList(i, i + n)) {
+                b.putShort(id)
+                b.putShort(bytes.size)
+                b.putBytes(bytes, 0, bytes.size)
+            }
+            write(player, b)
+            i += n
+            first = false
+        }
     }
 
     fun broadcastLobby() {

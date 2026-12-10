@@ -29,7 +29,10 @@ object Designs {
     fun designed(kind: BuildingKind): Boolean = kind.name in DESIGNED
 
     /** The footprint of each kind. Kinds without a design keep their template's size. */
-    fun footprint(kind: BuildingKind): Pair<Int, Int> = when (kind.name) {
+    fun footprint(kind: BuildingKind): Pair<Int, Int> = RtsContent.footprint(kind) ?: builtInFootprint(kind)
+
+    /** The footprint of [kind] before any editing. */
+    fun builtInFootprint(kind: BuildingKind): Pair<Int, Int> = when (kind.name) {
         "TOWN_CENTER" -> 20 to 18
         "HOUSE" -> 9 to 9
         "BARRACKS" -> 15 to 14
@@ -66,8 +69,9 @@ object Designs {
         God.ZAMORAK to listOf(src(2964, 3202, 8, 7), src(2929, 3534, 6, 6), src(3235, 3402, 7, 8)),
     )
 
+    /** The built-in look of [kind] for [god] at [age], composed in code (on the built-in footprint). */
     fun compose(kind: BuildingKind, god: God, age: Int): Look {
-        val (w, h) = footprint(kind)
+        val (w, h) = builtInFootprint(kind)
         val c = Composer(w, h)
         val a = age - 1
         when (kind.name) {

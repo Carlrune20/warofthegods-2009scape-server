@@ -58,7 +58,8 @@ enum class UnitKind(
         health = 100, minHit = 9, maxHit = 12, attackTicks = 4, range = 1, buildingDamage = 12, trainTicks = 18, style = Style.MELEE,
     );
 
-    fun npcId(god: God): Int = npcIds.getValue(god)
+    /** The NPC this unit is for [god]: the editor's choice ([RtsContent]) if there is one, else the built-in one. */
+    fun npcId(god: God): Int = RtsContent.unitNpc(this, god) ?: npcIds.getValue(god)
 
     /** How far an idle unit looks for enemies. */
     val sight: Int get() = if (range > 1) range + 1 else 6
