@@ -105,7 +105,22 @@ object BuildingLooks {
 
     /** The finished look of [kind] for [god] at [age], at rotation 0. */
     fun finished(kind: BuildingKind, god: God, age: Int): Look =
-        finishedCache.getOrPut(Triple(kind, god, age.coerceIn(1, Designs.AGES))) { Designs.compose(kind, god, age.coerceIn(1, Designs.AGES)) }
+        finishedCache.getOrPut(Triple(kind, god, age.coerceIn(1, Designs.AGES))) {
+            val a = age.coerceIn(1, Designs.AGES)
+            fit(RtsContent.look(kind, god, a) ?: Designs.compose(kind, god, a), size(kind))
+        }
+
+    /** [look] on a footprint of [size]: parts that no longer fit are dropped (the footprint was edited smaller). */
+    fun fit(look: Look, size: Pair<Int, Int>): Look {
+        if (look.width == size.first && look.height == size.second) return look
+        return Look(size.first, size.second, look.parts.filter { it.dx < size.first && it.dy < size.second })
+    }
+
+    /** Forgets every look, after the editor's content was reloaded. */
+    fun clearCaches() {
+        finishedCache.clear()
+        cache.clear()
+    }
 
     /**
      * The objects to show for [kind] of [god] at [age], turned [rotation] quarters, in [state]. [variant] varies the
@@ -113,15 +128,19 @@ object BuildingLooks {
      */
     fun parts(kind: BuildingKind, god: God, age: Int, rotation: Int, state: State, variant: Int = 0): List<LookPart> =
         cache.getOrPut(Key(kind, god, age, rotation and 3, state, variant and 7)) {
-            val look = finished(kind, god, age)
-            val parts = when {
-                state.ruin -> ruin(look, variant)
-                state.stage > 0 -> site(look, state.stage, variant)
-                state.damage > 0 -> damaged(look, state.damage, variant)
-                else -> look.parts
-            }
-            rotate(parts, look.width, look.height, rotation and 3)
+            variantParts(finished(kind, god, age), rotation, state, variant)
         }
+
+    /** The parts of [look] in [state], turned [rotation] quarters (what [parts] does, for any look). */
+    fun variantParts(look: Look, rotation: Int, state: State, variant: Int = 0): List<LookPart> {
+        val parts = when {
+            state.ruin -> ruin(look, variant)
+            state.stage > 0 -> site(look, state.stage, variant)
+            state.damage > 0 -> damaged(look, state.damage, variant)
+            else -> look.parts
+        }
+        return rotate(parts, look.width, look.height, rotation and 3)
+    }
 
     /** Turns [parts] of a [width] x [height] look [rotation] quarter turns clockwise. */
     fun rotate(parts: List<LookPart>, width: Int, height: Int, rotation: Int): List<LookPart> {

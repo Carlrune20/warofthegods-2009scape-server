@@ -4,6 +4,7 @@ import core.game.node.entity.player.Player
 import core.game.system.command.Privilege
 import core.game.system.command.sets.CommandSet
 import core.game.world.map.Location
+import core.game.world.repository.Repository
 import core.plugin.Initializable
 
 /**
@@ -37,6 +38,7 @@ object RtsCommands {
         "/rts rally, /rts surrender, /rts end. Buildings: town center, house, barracks, archery range, wizard tower, fortress, tower,",
         "storehouse, farm, wall. Units: worker, warrior, archer, mage, knight. /rts research watch towers. Coordinates (x y) are map tiles from the south-west corner.",
         "Looks: /rts looks <building>|all|clear [god] [age] [rotation] lays out a building's looks; /rts setage <1-3>.",
+        "Editor: /rts content reload reads the editor's files (data/rts) again and sends the NPC changes to everyone.",
     )
 
     private val LOBBY_CHANGES = setOf("newgame", "join", "team", "set", "deathmatch", "start", "quickgame", "quick", "end", "ai", "surrender")
@@ -75,6 +77,7 @@ object RtsCommands {
             "ai" -> ai(player, args)
             "looks" -> LookGallery.command(player, args)
             "setage" -> setAge(player, args)
+            "content" -> reloadContent(player, args)
             else -> "Unknown command '$sub'. Type /rts help."
         }
     }
@@ -213,6 +216,18 @@ object RtsCommands {
     }
 
     /** Testing: puts your team in an age at once, so every building takes on that age's look. */
+    /** `/rts content reload`: the editor's saved content again, for the server and every client. */
+    private fun reloadContent(player: Player, args: List<String>): String? {
+        if (args.firstOrNull()?.lowercase() != "reload") return "Usage: /rts content reload"
+        RtsContent.load()
+        RtsContentStartup.applyNpcDefinitions()
+        BuildingLooks.clearCaches()
+        for (p in Repository.players) if (p != null && p.isActive) RtsNet.sendNpcTypes(p)
+        player.sendMessage("Editor content reloaded: ${RtsContent.npcs.size} NPCs, ${RtsContent.units.size} units, ${RtsContent.looks.size} building looks.")
+        player.sendMessage("Standing buildings change look at their next build stage, damage stage or age.")
+        return null
+    }
+
     private fun setAge(player: Player, args: List<String>): String? {
         val game = game()
         val team = myTeam(player, game)

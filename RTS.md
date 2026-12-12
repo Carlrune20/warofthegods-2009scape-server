@@ -191,6 +191,45 @@ removes), u8 type, u8 rot` per entry) and the client applies them on any floor.
 `/rts looks <building>|all [god] [age] [state]` builds looks next to you for checking (`/rts looks clear` removes
 them, `/rts looks cam ...` points the camera); `/rts setage <1-3>` sets your team's age for testing.
 
+## Content editor (NPCs, units and buildings)
+
+`rts.editor.RtsEditor` is a local web app for editing what units and buildings look like, with 3D previews read
+straight from the cache. Start it from `Server/` after building the server:
+
+```
+./mvnw -DskipTests package
+java -cp target/server-1.0.0-jar-with-dependencies.jar rts.editor.RtsEditorKt [port] [worldprops file]
+```
+
+and open http://localhost:7070 (it tries to open the browser itself). It only listens on localhost.
+
+- **Units and NPCs:** choose which NPC each unit is per god; search any NPC and edit its name, combat level, size,
+  width and height scale, stand/walk set (render animation id), lighting, model parts (add or remove model ids) and
+  colours (every colour of its models with a colour picker; a recolour changes every face of that colour) and textures.
+  The preview updates as you type. The preview shows the model without animation.
+- **Buildings:** pick a kind, god and age and edit its finished look in 3D: click a piece to select it, arrows move it
+  (relative to the camera), R turns it, Page Up/Down change its floor, Delete removes, D duplicates, Ctrl+Z undoes. The
+  inspector sets the scenery id, object type, rotation, tile, floor and role. Search the cache's scenery to place new
+  pieces (Shift-click places several), or copy a real building from the map by its rectangle. The preview state switch
+  shows build stages 1-3, damage 1-3 and the ruin, worked out from the edited look by `BuildingLooks` exactly as in a
+  game; roles decide what goes up first and what falls first. The footprint of a kind can be changed too (it applies to
+  every god and age of that kind; pieces outside it are dropped).
+
+Saving writes JSON to `Server/data/rts/` ([`RtsContent`](Server/src/main/rts/game/RtsContent.kt)): `npcs.json` (NPC type
+overrides, only the fields that differ from the cache), `units.json` (unit NPC choices that differ from the built-in
+ones) and `buildings.json` (edited looks by `KIND/GOD/AGE`, and changed footprints). Commit these files to share edits.
+Missing entries keep the built-in values, so deleting a file goes back to them.
+
+The server reads the files on start (or `/rts content reload`, which also resends NPC changes to everyone). Edited
+looks replace `Designs.compose`; unit choices replace `UnitKind.npcIds`; NPC names, sizes and combat levels go into the
+server's NPC definitions. The rest of an NPC change is client-side, so the server sends every override on login with
+RTS message **5** (`u8 flags (1 = forget earlier ones), u16 count`, then per NPC `u16 id, u16 length` and that many
+bytes of NPC type opcodes ending in 0). The client fork (`rts.NpcOverrides`) decodes them on top of the cache's NPC
+types, so **server and client must be updated together** for NPC edits to show. Building looks need no client change.
+
+The page lives in `Server/src/main/resources/editor/` (three.js 0.160 under `lib/`, MIT). When the editor runs from
+`Server/` it serves those files from the source tree, so page changes need no rebuild.
+
 ## Running locally
 
 1. `cd Server && ./mvnw -DskipTests package`, then `java -jar target/server-1.0.0-jar-with-dependencies.jar`

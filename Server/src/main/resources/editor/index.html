@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>War of the Gods editor</title>
+<link rel="stylesheet" href="editor.css">
+<script type="importmap">{ "imports": { "three": "./lib/three.module.min.js" } }</script>
+</head>
+<body>
+<header>
+  <h1>War of the Gods editor</h1>
+  <nav>
+    <button class="tab active" data-tab="npcs">Units and NPCs</button>
+    <button class="tab" data-tab="buildings">Buildings</button>
+  </nav>
+  <span id="status"></span>
+</header>
+
+<main id="npcs" class="page active">
+  <aside class="left">
+    <section>
+      <h2>Units</h2>
+      <p class="hint">Which NPC each unit is, per god. Click a name to edit that NPC.</p>
+      <table id="units"></table>
+      <button id="units-save" class="primary" disabled>Save unit choices</button>
+    </section>
+    <section class="grow">
+      <h2>NPCs</h2>
+      <input id="npc-search" type="search" placeholder="Search by name or id (empty: edited ones)">
+      <ul id="npc-results" class="list"></ul>
+    </section>
+  </aside>
+  <div class="view"><div id="npc-view" class="viewer"></div><div class="view-help">Drag to turn, right-drag to pan, wheel to zoom.</div></div>
+  <aside class="right" id="npc-form">
+    <p class="hint">Pick an NPC on the left.</p>
+  </aside>
+</main>
+
+<main id="buildings" class="page">
+  <aside class="left">
+    <section>
+      <h2>Building</h2>
+      <div class="row"><label>Kind <select id="b-kind"></select></label></div>
+      <div class="row"><label>God <select id="b-god"></select></label><label>Age <select id="b-age"></select></label></div>
+      <div class="row"><span id="b-edited" class="badge"></span></div>
+      <div class="row"><label>Footprint <input id="b-w" type="number" min="1" max="40" class="num"> x <input id="b-h" type="number" min="1" max="40" class="num"></label><button id="b-footprint">Set</button></div>
+      <p class="hint">The footprint is shared by every god and age of a kind.</p>
+    </section>
+    <section>
+      <h2>Preview state</h2>
+      <div class="row"><select id="b-state">
+        <option value="finished">Finished (editable)</option>
+        <option value="stage1">Build stage 1 (0-33%)</option>
+        <option value="stage2">Build stage 2 (33-66%)</option>
+        <option value="stage3">Build stage 3 (66-100%)</option>
+        <option value="damage1">Damage 1 (under 75% health)</option>
+        <option value="damage2">Damage 2 (under 50%)</option>
+        <option value="damage3">Damage 3 (under 25%)</option>
+        <option value="ruin">Ruin (destroyed)</option>
+      </select><label>Variant <input id="b-variant" type="number" min="0" max="7" value="0" class="num"></label></div>
+      <p class="hint">Stages, damage and ruins are worked out from the finished look, the same way the game does. Roles decide what goes up first and what falls first.</p>
+    </section>
+    <section>
+      <h2>Save</h2>
+      <div class="row"><button id="b-save" class="primary">Save look</button><button id="b-revert">Back to built-in</button></div>
+      <div class="row"><button id="b-undo">Undo</button><button id="b-redo">Redo</button><button id="b-clear">Clear all</button></div>
+    </section>
+    <section>
+      <h2>Copy a building from the map</h2>
+      <p class="hint">South-west corner and size of a real building's walls, like the designs use (for example 2548, 3097, 7 x 7).</p>
+      <div class="row"><input id="t-x" type="number" placeholder="x" class="num5"><input id="t-y" type="number" placeholder="y" class="num5"><input id="t-w" type="number" placeholder="w" class="num"><input id="t-h" type="number" placeholder="h" class="num"></div>
+      <div class="row"><label>at <input id="t-dx" type="number" value="0" class="num"> , <input id="t-dy" type="number" value="0" class="num"></label><button id="t-add">Add to look</button></div>
+    </section>
+  </aside>
+  <div class="view"><div id="b-view" class="viewer"></div><div class="view-help" id="b-help">Click a piece to select it. Arrows move, R turns, Page Up/Down change floor, Delete removes, D duplicates, Ctrl+Z undoes.</div></div>
+  <aside class="right">
+    <section id="b-selected"><h2>Selected piece</h2><p class="hint">Nothing selected.</p></section>
+    <section>
+      <h2>Add scenery</h2>
+      <input id="loc-search" type="search" placeholder="Search scenery by name or id">
+      <ul id="loc-results" class="list short"></ul>
+      <p class="hint">Pick one, then click a tile in the view to place it (Esc cancels).</p>
+    </section>
+    <section class="grow">
+      <h2>Pieces <span id="b-count"></span></h2>
+      <select id="b-role-filter"><option value="">All roles</option></select>
+      <ul id="b-parts" class="list"></ul>
+    </section>
+  </aside>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
